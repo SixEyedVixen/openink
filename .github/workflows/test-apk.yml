@@ -1,5 +1,6 @@
 # Builds an APK to try a branch on a tablet: the release build under its own app ID and a debug key,
 # so it installs beside the real app. Get it from the run's page, under Artifacts.
+# The debug key is always the same one (secret TEST_KEYSTORE), so a new build updates the last one and keeps its notes.
 name: Test APK
 
 on:
@@ -25,7 +26,21 @@ jobs:
           distribution: temurin
           java-version: 17
           cache: gradle
+      - name: Use the fixed test key
+        env:
+          TEST_KEYSTORE: ${{ secrets.TEST_KEYSTORE }}
+        run: |
+          if [ -z "$TEST_KEYSTORE" ]; then echo "::error::The secret TEST_KEYSTORE is missing"; exit 1; fi
+          mkdir -p "$HOME/.android"
+          printf '%s' "$TEST_KEYSTORE" | base64 -d > "$HOME/.android/debug.keystore"
       - run: bash ./gradlew assembleReleaseTest --stacktrace
+        env:
+          ANDROID_USER_HOME: /home/runner/.android
+      - name: Check that it's signed with that key
+        run: |
+          signer=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$signer" verify --print-certs app/build/outputs/apk/releaseTest/*.apk | tee certs.txt
+          grep -q "602b3cda62e2d112621456a8618a424f3fc4a2e30ceebf54a28a4c1e3fb02d14" certs.txt
       - uses: actions/upload-artifact@v4
         with:
           name: openink-test-apk
