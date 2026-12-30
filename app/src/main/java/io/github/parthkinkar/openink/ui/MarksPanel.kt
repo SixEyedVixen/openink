@@ -318,7 +318,8 @@ private val timeFormat = DateTimeFormatter.ofPattern("HH:mm")
 private val dayFormat = DateTimeFormatter.ofPattern("d MMM")
 private val yearFormat = DateTimeFormatter.ofPattern("d MMM yyyy")
 
-private fun dateLabel(at: Long): String? {
+/** "Today 14:20", "Yesterday", "3 Dec"; null if [at] is unknown (0). */
+internal fun dateLabel(at: Long): String? {
     if (at == 0L) return null
     val t = Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault())
     val today = LocalDate.now()

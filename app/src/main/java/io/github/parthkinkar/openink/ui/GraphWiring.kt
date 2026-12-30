@@ -253,9 +253,9 @@ private fun notebookDetails(lib: LibraryRepository.State, snap: GraphManager.Sna
     return GraphSelectedNotebookUi(
         notebookId = id, title = n.title, folderName = lib.folderLabel(n.folderId),
         pageSummary = if (n.kind == NotebookKind.CANVAS) "Canvas" else if (pages == 1) "1 page" else "$pages pages",
-        tags = lib.tagsOf(n.tags).map { it.name to it.colorArgb },
         myLinks = linksFrom(lib, snap, id) + linksTo(lib, snap, id),
-        tagConnections = lib.tagsOf(n.tags).map { t -> t.name to lib.notebooks.count { t.id in it.tags } },
+        tagConnections = lib.tagsOf(n.tags).map { t -> GraphTagUi(t.name, lib.notebooks.count { t.id in it.tags }, GraphBuilder.tagDot(t.id), t.colorArgb) },
+        created = dateLabel(n.createdAt), changed = dateLabel(n.modifiedAt),
         keyTerms = GraphBuilder.visibleTerms(lib, content.terms, hidden).filter { id in it.uses }.take(12).map { RelatedKeyTermUi(it.term, pagesLabel(it.uses.getValue(id).pages)) },
     )
 }

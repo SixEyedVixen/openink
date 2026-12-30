@@ -98,6 +98,10 @@ data class SuggestedTopicUi(
     val existingColorArgb: Int? = null,
 )
 
+/** A tag of the selected notebook, how many notes have it, and its dot. */
+@Immutable
+data class GraphTagUi(val name: String, val notes: Int, val dotId: String, val colorArgb: Int?)
+
 /** Details card when a notebook dot is selected in Graph. */
 @Immutable
 data class GraphSelectedNotebookUi(
@@ -105,9 +109,11 @@ data class GraphSelectedNotebookUi(
     val title: String,
     val folderName: String,
     val pageSummary: String,
-    val tags: List<Pair<String, Int?>> = emptyList(),
     val myLinks: List<RelatedNoteItemUi> = emptyList(),
-    val tagConnections: List<Pair<String, Int>> = emptyList(),
+    val tagConnections: List<GraphTagUi> = emptyList(),
+    /** Ready to show ("Today 14:20"); null = unknown. */
+    val created: String? = null,
+    val changed: String? = null,
     val keyTerms: List<RelatedKeyTermUi> = emptyList(),
     val suggestedTopics: List<SuggestedTopicUi> = emptyList(),
 )

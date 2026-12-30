@@ -1,3 +1,12 @@
+# 2.26.0
+- Fixed: on Android 10, notes with writing in them closed the app when you opened them, and so did ticking a task. Your notes were never damaged and open normally again. Thanks to StevenFlorezMedina on GitHub for the report and for testing the fix!
+- Write on sticky notes with the pen: the ink belongs to the note and moves, folds and resizes with it. Write and Type at the note's top switch between pen and keyboard. Made by ankitchanki on GitHub, thank you!
+- Lock a notebook: in the library, the three dots on its card -> Lock. It opens with your fingerprint or the tablet's screen lock. It hides the notebook but doesn't encrypt it. Made by addyslice-git on GitHub, thank you!
+- Underline or strike through selected text, and the page scrolls along while you select. The bar for selected text is shorter too
+- Graph: tap a notebook for its details beside the graph, then follow its links, tags and key terms from there. An idea from ankitchanki
+- Sticky notes: no more second note by accident on top of an open one, and hold the pen on a folded note to select it. The x on open notes is gone, because it was too easy to hit: select the note and tap Delete
+- If you sync, update all your devices: Openink 2.25.0 and older show only the text of a sticky note, not the handwriting on it
+
 # 2.25.0
 - Edit a PDF in its original file: turn it on in Settings -> Storage & privacy, then open a PDF and choose Edit this file. What you write is saved into that PDF when you leave, without importing and exporting. The three dots -> Original PDF -> Restore original brings the old file back
 - Fly through long notebooks: scroll a little and a handle shows at the edge. Drag it to see the page number, the PDF's chapter and your bookmarks, and go back with one tap. Settings -> Tabs and scrolling turns it off or moves it to the other side

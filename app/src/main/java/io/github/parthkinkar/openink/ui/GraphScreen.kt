@@ -46,6 +46,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.core.animate
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -68,6 +69,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import io.github.parthkinkar.openink.graph.GraphBuilder
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -103,7 +106,9 @@ internal fun GraphPage(
     // The free part of the screen: under the controls at the top, above the zoom bar.
     var headerHeight by remember { mutableStateOf(0) }
     val density = LocalDensity.current
-    val footerHeight = with(density) { 84.dp.toPx() }
+    val hasDetails = state.selectedNotebook != null || state.selectedTerm != null
+    // In portrait the details lie over the bottom of the graph; in landscape they're beside it.
+    val footerHeight = with(density) { (if (!wide && hasDetails) SHEET_HEIGHT + 70.dp else 84.dp).toPx() }
     val fitMargin = with(density) { 80.dp.toPx() }
     // A small graph has room for every name, even when it's zoomed out.
     val small = state.dots.size <= 40
@@ -157,7 +162,20 @@ internal fun GraphPage(
         pan = Offset(canvasSize.width / 2f - hit.x * zoom, headerHeight + canvasSize.height * 0.14f - hit.y * zoom)
     }
 
-    Box(Modifier.fillMaxSize().background(c.bg).clipToBounds()) {
+    // A dot picked on the graph or in the details must not end up behind something.
+    val nowDots by rememberUpdatedState(state.dots)
+    androidx.compose.runtime.LaunchedEffect(state.selectedDotId, canvasSize, wide) {
+        val dot = nowDots.firstOrNull { it.id == state.selectedDotId } ?: return@LaunchedEffect
+        if (canvasSize.width == 0) return@LaunchedEffect
+        val edge = with(density) { 56.dp.toPx() }
+        val side = with(density) { 96.dp.toPx() } // room for the names of its neighbours
+        val from = pan
+        val to = panToShow(Offset(dot.x, dot.y) * zoom, from, side, headerHeight + edge, canvasSize.width - side, canvasSize.height - footerHeight - edge / 2)
+        if (to != from) animate(0f, 1f) { t, _ -> pan = from + (to - from) * t }
+    }
+
+    Row(Modifier.fillMaxSize().background(c.bg)) {
+    Box(Modifier.weight(1f).fillMaxHeight().clipToBounds()) {
         // ---- Interactive Canvas -------------------------------------------------------
         if (state.availability == GraphAvailability.READY) {
             GraphCanvas(
@@ -297,46 +315,11 @@ internal fun GraphPage(
             )
         }
 
-        // ---- Selected Notebook / Key Term / Tag Detail Sheet --------------------------
-        state.selectedNotebook?.let { nb ->
-            SelectedNotebookSheet(
-                notebook = nb,
-                thumbnail = thumbnail(nb.notebookId),
-                wide = wide,
-                onOpen = { actions.onOpenNotebook(nb.notebookId, null) },
-                onOpenLink = { nid, page -> actions.onOpenNotebook(nid, page) },
-                onFocus = { actions.onFocusNotebook(nb.notebookId) },
-                onAcceptTopic = { topicId -> actions.onAcceptTopic(nb.notebookId, topicId) },
-                onRejectTopic = { topicId -> actions.onRejectTopic(nb.notebookId, topicId) },
-                onAcceptAll = { actions.onAcceptAllTopics(nb.notebookId) },
-                onClose = { actions.onSelectDot(null) },
-                modifier = Modifier
-                    .align(if (wide) Alignment.BottomEnd else Alignment.BottomCenter)
-                    .padding(
-                        end = if (wide) pad else 16.dp,
-                        start = if (wide) 0.dp else 16.dp,
-                        bottom = if (wide) 20.dp else 16.dp,
-                        top = if (wide) 76.dp else 0.dp,
-                    ),
-            )
-        } ?: state.selectedTerm?.let { term ->
-            SelectedTermOrTagSheet(
-                term = term,
-                wide = wide,
-                onOpenMatch = { m -> actions.onOpenNotebook(m.notebookId, m.firstPage) },
-                onMakeTag = { actions.onMakeTermTag(term.nodeId) },
-                onHide = { actions.onHideTerm(term.nodeId) },
-                onClose = { actions.onSelectDot(null) },
-                modifier = Modifier
-                    .align(if (wide) Alignment.BottomEnd else Alignment.BottomCenter)
-                    .padding(
-                        end = if (wide) pad else 16.dp,
-                        start = if (wide) 0.dp else 16.dp,
-                        bottom = if (wide) 20.dp else 16.dp,
-                        top = if (wide) 76.dp else 0.dp,
-                    ),
-            )
-        }
+        // ---- Details of the selected dot (portrait) -----------------------------------
+        if (!wide) GraphDetails(state, actions, thumbnail, wide = false, Modifier.align(Alignment.BottomCenter).padding(16.dp))
+    }
+    // ---- Details of the selected dot (landscape): beside the graph, which gets the rest -------
+    if (wide) GraphDetails(state, actions, thumbnail, wide = true, Modifier.padding(top = 20.dp, bottom = 20.dp, end = 20.dp))
     }
 
     // ---- Modal Dialogs / Sheets -------------------------------------------------------
@@ -368,6 +351,81 @@ internal fun GraphPage(
             onOpenAiSettings = { showFindTopics = false; onOpenSettingsAi() },
             onDismiss = { showFindTopics = false },
         )
+    }
+}
+
+/** The pan that brings a dot at [at] (graph place × zoom) inside the free area; the same [pan] if it's there already. */
+internal fun panToShow(at: Offset, pan: Offset, left: Float, top: Float, right: Float, bottom: Float): Offset {
+    fun shift(v: Float, from: Float, to: Float) = when {
+        from >= to -> (from + to) / 2 - v
+        v < from -> from - v
+        v > to -> to - v
+        else -> 0f
+    }
+    return Offset(pan.x + shift(at.x + pan.x, left, right), pan.y + shift(at.y + pan.y, top, bottom))
+}
+
+/** What the selected dot is and what it's connected to. Its connections select their own dot, so the graph can be walked through. */
+@Composable
+private fun GraphDetails(state: GraphUiState, actions: GraphActions, thumbnail: @Composable (String) -> androidx.compose.ui.graphics.ImageBitmap?, wide: Boolean, modifier: Modifier) {
+    val shown = remember(state.dots) { state.dots.mapTo(HashSet()) { it.id } }
+    // Null = that dot isn't on the graph now (a filter, or focus).
+    fun select(dotId: String): (() -> Unit)? = if (dotId in shown && dotId != state.selectedDotId) ({ actions.onSelectDot(dotId) }) else null
+    val nb = state.selectedNotebook
+    val term = state.selectedTerm
+    if (nb != null) SelectedNotebookSheet(
+        notebook = nb,
+        thumbnail = thumbnail(nb.notebookId),
+        connections = state.dots.firstOrNull { it.id == state.selectedDotId }?.connectionCount ?: 0,
+        wide = wide,
+        select = ::select,
+        onOpen = { actions.onOpenNotebook(nb.notebookId, null) },
+        onOpenLink = { nid, page -> actions.onOpenNotebook(nid, page) },
+        onFocus = { actions.onFocusNotebook(nb.notebookId) },
+        onAcceptTopic = { topicId -> actions.onAcceptTopic(nb.notebookId, topicId) },
+        onRejectTopic = { topicId -> actions.onRejectTopic(nb.notebookId, topicId) },
+        onAcceptAll = { actions.onAcceptAllTopics(nb.notebookId) },
+        onClose = { actions.onSelectDot(null) },
+        modifier = modifier,
+    ) else if (term != null) SelectedTermOrTagSheet(
+        term = term,
+        wide = wide,
+        select = ::select,
+        onOpenMatch = { m -> actions.onOpenNotebook(m.notebookId, m.firstPage) },
+        onMakeTag = { actions.onMakeTermTag(term.nodeId) },
+        onHide = { actions.onHideTerm(term.nodeId) },
+        onClose = { actions.onSelectDot(null) },
+        modifier = modifier,
+    )
+}
+
+/** The card of the details: [header] and [buttons] stay in place, [content] scrolls between them. */
+@Composable
+private fun DetailsCard(
+    wide: Boolean, scrollKey: String, modifier: Modifier,
+    header: @Composable () -> Unit, buttons: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)?,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    val c = Oi.colors
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        modifier
+            .then(if (wide) Modifier.width(344.dp).fillMaxHeight() else Modifier.fillMaxWidth().heightIn(max = SHEET_HEIGHT).shadow(16.dp, shape, ambientColor = Color.Black, spotColor = Color.Black))
+            .blockTouches()
+            .clip(shape)
+            .background(c.card)
+            .border(1.dp, c.outline, shape)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (!wide) {
+            Box(Modifier.align(Alignment.CenterHorizontally).size(42.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(c.outline))
+        }
+        header()
+        androidx.compose.runtime.key(scrollKey) {
+            Column(Modifier.weight(1f, fill = wide).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+        }
+        if (buttons != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), content = buttons)
     }
 }
 
@@ -565,7 +623,7 @@ internal fun GraphCanvas(
                 zoom = zoom,
                 onClick = { onSelectDot(d.id) },
                 // The shape's middle (not the label's) sits on the dot's place.
-                modifier = Modifier.layout { measurable, _ ->
+                modifier = Modifier.zIndex(if (isSelected) 2f else if (neighbourIds != null && !dimmed) 1f else 0f).layout { measurable, _ ->
                     val item = measurable.measure(androidx.compose.ui.unit.Constraints())
                     val half = dotHeight(d, isSelected, zoom).toPx() / 2
                     layout(0, 0) {
@@ -1163,7 +1221,9 @@ private fun TermContextMenuCard(
 private fun SelectedNotebookSheet(
     notebook: GraphSelectedNotebookUi,
     thumbnail: androidx.compose.ui.graphics.ImageBitmap?,
+    connections: Int,
     wide: Boolean,
+    select: (dotId: String) -> (() -> Unit)?,
     onOpen: () -> Unit,
     onOpenLink: (String, Int?) -> Unit,
     onFocus: () -> Unit,
@@ -1174,22 +1234,7 @@ private fun SelectedNotebookSheet(
     modifier: Modifier = Modifier,
 ) {
     val c = Oi.colors
-    val shape = RoundedCornerShape(22.dp)
-    Column(
-        modifier
-            .then(if (wide) Modifier.width(344.dp).heightIn(max = 760.dp) else Modifier.fillMaxWidth().heightIn(max = 420.dp))
-            .shadow(16.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
-            .blockTouches()
-            .clip(shape)
-            .background(c.card)
-            .border(1.dp, c.outline, shape)
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (!wide) {
-            Box(Modifier.align(Alignment.CenterHorizontally).size(42.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(c.outline))
-        }
+    DetailsCard(wide, notebook.notebookId, modifier, header = {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(46.dp, 60.dp).clip(RoundedCornerShape(8.dp)).background(c.desk).border(1.dp, c.outline, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
                 if (thumbnail != null) androidx.compose.foundation.Image(thumbnail, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.size(46.dp, 60.dp))
@@ -1197,43 +1242,36 @@ private fun SelectedNotebookSheet(
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(notebook.title, style = OiType.Section.copy(fontSize = 17.sp), color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("${notebook.folderName} · ${notebook.pageSummary}", style = OiType.Meta, color = c.textMuted, maxLines = 1)
-                if (notebook.tags.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        notebook.tags.forEach { (name, argb) ->
-                            Row(
-                                Modifier.height(22.dp).clip(RoundedCornerShape(11.dp)).background(c.field).padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Box(Modifier.size(7.dp).clip(CircleShape).background(argb?.let(::Color) ?: c.primary))
-                                Text(name, style = OiType.Meta.copy(fontSize = 11.5.sp), color = c.text)
-                            }
-                        }
-                    }
-                }
+                Text(notebook.folderName, style = OiType.Meta, color = c.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             OiIconButton(Sym.Close, "Close", onClose, size = 32.dp, iconSize = 18.dp)
         }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OiButton("Open", onClick = onOpen, sym = Sym.OpenInNew, modifier = Modifier.weight(1f))
-            OiButton("Focus on this", onClick = onFocus, kind = OiButtonKind.Secondary, sym = Sym.Hub, modifier = Modifier.weight(1f))
-        }
+    }, buttons = {
+        OiButton("Open", onClick = onOpen, sym = Sym.OpenInNew, modifier = Modifier.weight(1f))
+        OiButton("Focus", onClick = onFocus, kind = OiButtonKind.Secondary, sym = Sym.Hub, modifier = Modifier.weight(1f))
+    }) {
+        Text(
+            listOfNotNull(
+                "${notebook.pageSummary} · " + if (connections == 1) "1 connection" else "$connections connections",
+                listOfNotNull(notebook.changed?.let { "Changed $it" }, notebook.created?.let { "Created $it" }).joinToString(" · ").ifEmpty { null },
+            ).joinToString("\n"),
+            style = OiType.Meta, color = c.textMuted,
+        )
 
         if (notebook.myLinks.isNotEmpty()) {
             Text("MY LINKS (${notebook.myLinks.size})", style = OiType.Caps.copy(fontSize = 11.sp), color = c.textMuted)
             notebook.myLinks.forEach { l ->
                 val text = l.pageNumber?.let { "${l.title} · p. ${it + 1}" } ?: l.title
                 Row(
-                    Modifier.fillMaxWidth().height(38.dp).clip(RoundedCornerShape(10.dp)).background(c.field)
-                        .clickable { onOpenLink(l.notebookId, l.pageNumber) }.padding(horizontal = 12.dp),
+                    Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp)).background(c.field)
+                        .clickable(onClick = select(GraphBuilder.notebookDot(l.notebookId)) ?: { onOpenLink(l.notebookId, l.pageNumber) }).padding(start = 12.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     SymIcon(if (l.isOutgoing) Sym.ArrowForward else Sym.ArrowBack, size = 16.dp, tint = c.primary)
                     Text(text, style = OiType.Label.copy(fontSize = 13.sp), color = c.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(if (l.isOutgoing) "Out" else "In", style = OiType.Meta, color = c.textMuted)
+                    OiIconButton(Sym.OpenInNew, "Open ${l.title}", { onOpenLink(l.notebookId, l.pageNumber) }, size = 38.dp, iconSize = 17.dp, background = Color.Transparent)
                 }
             }
         }
@@ -1241,9 +1279,10 @@ private fun SelectedNotebookSheet(
         if (notebook.tagConnections.isNotEmpty()) {
             Text("TAGS (${notebook.tagConnections.size})", style = OiType.Caps.copy(fontSize = 11.sp), color = c.textMuted)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                notebook.tagConnections.forEach { (name, count) ->
-                    Row(Modifier.height(28.dp).clip(RoundedCornerShape(14.dp)).background(c.field).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("$name · $count notes", style = OiType.Meta.copy(fontSize = 12.sp), color = c.text)
+                notebook.tagConnections.forEach { (name, count, dotId, argb) ->
+                    Row(Modifier.height(34.dp).clip(RoundedCornerShape(17.dp)).background(c.field).selects(select(dotId)).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(argb?.let(::Color) ?: c.primary))
+                        Text(if (count == 1) "$name · 1 note" else "$name · $count notes", style = OiType.Meta.copy(fontSize = 12.sp), color = c.text)
                     }
                 }
             }
@@ -1254,7 +1293,7 @@ private fun SelectedNotebookSheet(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 notebook.keyTerms.forEach { k ->
                     Row(
-                        Modifier.height(28.dp).clip(RoundedCornerShape(9.dp)).background(c.field).border(1.dp, c.outline, RoundedCornerShape(9.dp)).padding(horizontal = 10.dp),
+                        Modifier.height(34.dp).clip(RoundedCornerShape(10.dp)).background(c.field).border(1.dp, c.outline, RoundedCornerShape(10.dp)).selects(select(GraphBuilder.termDot(k.term))).padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -1280,6 +1319,7 @@ private fun SelectedNotebookSheet(
 private fun SelectedTermOrTagSheet(
     term: GraphSelectedTermUi,
     wide: Boolean,
+    select: (dotId: String) -> (() -> Unit)?,
     onOpenMatch: (TermNotebookMatchUi) -> Unit,
     onMakeTag: () -> Unit,
     onHide: () -> Unit,
@@ -1287,19 +1327,7 @@ private fun SelectedTermOrTagSheet(
     modifier: Modifier = Modifier,
 ) {
     val c = Oi.colors
-    val shape = RoundedCornerShape(22.dp)
-    Column(
-        modifier
-            .then(if (wide) Modifier.width(344.dp).heightIn(max = 600.dp) else Modifier.fillMaxWidth().heightIn(max = 420.dp))
-            .shadow(16.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
-            .blockTouches()
-            .clip(shape)
-            .background(c.card)
-            .border(1.dp, c.outline, shape)
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    DetailsCard(wide, term.nodeId, modifier, header = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(c.primarySoft), contentAlignment = Alignment.Center) {
                 if (term.kind == GraphNodeKind.KEY_TERM) {
@@ -1314,18 +1342,14 @@ private fun SelectedTermOrTagSheet(
             }
             OiIconButton(Sym.Close, "Close", onClose, size = 32.dp, iconSize = 18.dp)
         }
-
-        if (term.kind == GraphNodeKind.KEY_TERM) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OiButton("Make a tag", onClick = onMakeTag, sym = Sym.Sell, modifier = Modifier.weight(1f))
-                OiButton("Hide term", onClick = onHide, kind = OiButtonKind.Secondary, sym = Sym.VisibilityOff, modifier = Modifier.weight(1f))
-            }
-        }
-
+    }, buttons = if (term.kind != GraphNodeKind.KEY_TERM) null else ({
+        OiButton("Make a tag", onClick = onMakeTag, sym = Sym.Sell, modifier = Modifier.weight(1f))
+        OiButton("Hide term", onClick = onHide, kind = OiButtonKind.Secondary, sym = Sym.VisibilityOff, modifier = Modifier.weight(1f))
+    })) {
         Text("NOTEBOOKS & PAGES (${term.matches.size})", style = OiType.Caps.copy(fontSize = 11.sp), color = c.textMuted)
         term.matches.forEach { m ->
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.field).clickable { onOpenMatch(m) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.field).clickable(onClick = select(GraphBuilder.notebookDot(m.notebookId)) ?: { onOpenMatch(m) }).padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -1335,11 +1359,17 @@ private fun SelectedTermOrTagSheet(
                     Text(title, style = OiType.LabelStrong.copy(fontSize = 13.5.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(m.folderName, style = OiType.Meta, color = c.textMuted, maxLines = 1)
                 }
-                SymIcon(Sym.OpenInNew, size = 17.dp, tint = c.primary)
+                OiIconButton(Sym.OpenInNew, "Open ${m.title}", { onOpenMatch(m) }, size = 38.dp, iconSize = 17.dp, background = Color.Transparent)
             }
         }
     }
 }
+
+@Composable
+private fun Modifier.selects(onSelect: (() -> Unit)?): Modifier = if (onSelect == null) this else clickable(onClick = onSelect)
+
+/** Height the details may take in portrait. */
+private val SHEET_HEIGHT = 420.dp
 
 @Composable
 private fun GraphEmptyStateOverlay(

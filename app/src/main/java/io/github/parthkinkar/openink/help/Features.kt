@@ -153,7 +153,7 @@ object Features {
         Feature("Highlights & notes list", Topic.SEARCH, "Every highlight, underlined passage, sticky note and bookmark in one list you can share.", "list of highlights, summary of highlights, all annotations, collect highlights, all comments", at(Spot.MARKS)),
         Feature("Link to a page, notebook or website", Topic.SEARCH, "Circle something with the lasso, then Links → Link. A small badge opens it.", "link to another note, web address, url, email, backlink, internal link, connect notes, wiki link, obsidian, hyperlink note", tool(ToolId.LASSO)),
         Feature("Related notes", Topic.SEARCH, "Links and shared words between this notebook and others.", "similar notes, backlinks, connections", at(Spot.RELATED)),
-        Feature("Graph", Topic.SEARCH, "A map of your notebooks and what connects them.", "mind map, network, knowledge graph, connections, obsidian", lib("GRAPH")),
+        Feature("Graph", Topic.SEARCH, "A map of your notebooks and what connects them. Tap one for its details, then follow its links, tags and key terms from there.", "mind map, network, knowledge graph, connections, obsidian", lib("GRAPH")),
         Feature("Summarize", Topic.SEARCH, "An AI summary of a page, a range or the whole notebook. Works on the tablet.", "summary, summarise, ai, key points, study notes, questions, quiz", at(Spot.SUMMARIZE)),
         Feature("Explain with AI", Topic.SEARCH, "Hold a finger on a word, select the text and tap the sparkle.", "explain, ask ai, what does this mean, simple words, chatgpt"),
         Feature("AI models", Topic.SEARCH, "Free models that run on this tablet, as optional downloads.", "download model, offline ai, gemma, qwen, local llm", set("ai_summary_model")),

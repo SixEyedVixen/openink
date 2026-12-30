@@ -244,8 +244,9 @@ is about 47 MB; AI models are separate, optional downloads.
   another notebook, or to a web or email address; a small badge opens it, with a way back. Links to pages and
   addresses also work in an exported PDF. The library's **Graph** page draws your notebooks and
   what connects them: your links, tags and the **key terms** notes share, found on the tablet
-  without AI. Filter by kind or folder, focus on one notebook, hide a term or turn it into a tag,
-  and see which notes nothing links to. A **Related notes** panel does the same inside a notebook
+  without AI. Tap one to see its details beside the graph and follow its links, tags and terms from
+  there. Filter by kind or folder, focus on one notebook, hide a term or turn it into a tag, and see
+  which notes nothing links to. A **Related notes** panel does the same inside a notebook
 - **Highlights & notes in one list**: every highlight, underlined passage, sticky note and bookmark of a notebook in a
   side panel, with its page and colour. Highlights show the text under them, or a small picture of
   the place; linked notes show the passage they're about. Tap one to jump there; filter by kind or

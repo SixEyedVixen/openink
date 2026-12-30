@@ -146,7 +146,9 @@ class InkCache(private val renderer: CanvasStrokeRenderer) {
     /** Whether [stroke] lies wholly outside what [canvas] (in the stroke's coordinates) shows. */
     fun offScreen(canvas: Canvas, stroke: Stroke): Boolean {
         val b = stroke.shape.computeBoundingBox() ?: return true
-        return canvas.quickReject(b.xMin - 1f, b.yMin - 1f, b.xMax + 1f, b.yMax + 1f)
+        // The version without an edge type only exists from Android 11 on.
+        @Suppress("DEPRECATION")
+        return canvas.quickReject(b.xMin - 1f, b.yMin - 1f, b.xMax + 1f, b.yMax + 1f, Canvas.EdgeType.AA)
     }
 
     private fun record(group: Group, strokes: List<Stroke>, scale: Float) {

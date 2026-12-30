@@ -137,7 +137,7 @@ internal object TaskViews {
         return when (view) {
             INBOX -> s.open.filter { it.listId == null }.sortedWith(byPos) to finished.filter { it.listId == null }
             TODAY -> s.open.filter { it.dueDay != null && it.dueDay <= t }.sortedWith(byDue) to
-                finished.filter { LocalDate.ofInstant(java.time.Instant.ofEpochMilli(it.doneAt), java.time.ZoneId.systemDefault()) == today }
+                finished.filter { java.time.Instant.ofEpochMilli(it.doneAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate() == today }
             UPCOMING -> s.open.filter { it.dueDay != null && it.dueDay > t }.sortedWith(byDue) to emptyList()
             COMPLETED -> emptyList<TaskItem>() to finished
             else -> { val id = listId(view); s.open.filter { it.listId == id }.sortedWith(byPos) to finished.filter { it.listId == id } }
