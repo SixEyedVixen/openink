@@ -333,6 +333,15 @@ object ElementPainter {
         return (a shl 24) or (r shl 16) or (g shl 8) or b
     }
 
+    private fun pathOf(outline: ShapeOutline) = Path().apply {
+        var started = false
+        for (part in outline.parts) for (q in part) {
+            if (started) lineTo(q.x, q.y) else moveTo(q.x, q.y)
+            started = true
+        }
+        if (outline.closed) close()
+    }
+
     private fun drawShape(canvas: Canvas, box: RectF, e: ShapeElement) {
         val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -368,6 +377,13 @@ object ElementPainter {
                     lineTo(box.right - head, head * 0.6f)
                 }
                 canvas.drawPath(path, stroke.apply { pathEffect = null })
+            }
+            else -> {
+                val outlines = ShapeOutlines.of(e)
+                if (fill != null) for (o in outlines) if (o.closed) canvas.drawPath(pathOf(o), fill)
+                val style = stroke.pathEffect
+                val back = DashPathEffect(floatArrayOf(e.strokeWidth * 1.5f, e.strokeWidth * 2.5f), 0f)
+                for (o in outlines) canvas.drawPath(pathOf(o), stroke.apply { pathEffect = if (o.hidden) back else style })
             }
         }
     }

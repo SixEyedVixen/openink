@@ -126,6 +126,9 @@ fun SelectionBarPlacement(
     }
 }
 
+/** What can be done with the link the selection already is. */
+class SelectedLink(val onOpen: () -> Unit, val onEdit: () -> Unit, val onRemove: () -> Unit)
+
 /** Floating actions for the current selection (FigCraft "Lasso Selection Bar"). */
 @Composable
 fun SelectionActionBar(
@@ -150,8 +153,12 @@ fun SelectionActionBar(
     onLinkPassage: (() -> Unit)? = null,
     /** Set when the selection is one linked sticky note. */
     onUnlink: (() -> Unit)? = null,
-    /** Lasso → Link to note (null hides the button). */
-    onLinkToNote: (() -> Unit)? = null,
+    /** Lasso → Link: to a page, another notebook or a web address (null hides the button). */
+    onLink: (() -> Unit)? = null,
+    /** Set when the selection already is a link: its badge, and what to do with it. */
+    link: SelectedLink? = null,
+    /** More → Save to library (null hides it). */
+    onKeep: (() -> Unit)? = null,
     /** Set when the selection is one table: switch to the table's own selection. */
     onTable: (() -> Unit)? = null,
 ) {
@@ -311,11 +318,20 @@ fun SelectionActionBar(
                     add(GroupAction("Summarize or explain", Sym.AutoAwesome) { closeSlider(); onSummarize() })
                 }
             })
+            // Ink in table cells: whether it goes along with the table.
+            ContextGroup("Table", Sym.TableChart, buildList {
+                if (revision >= 0 && surface.selectionOnTable()) add(GroupAction("Attach to cell", Sym.TableChart) { closeSlider(); surface.attachSelectionToCells() })
+                if (revision >= 0 && surface.selectionInCells()) add(GroupAction("Detach from table", Sym.LinkOff) { closeSlider(); surface.detachSelectionFromTables() })
+            })
             ContextGroup("Links", Sym.Link, buildList {
                 if (onLinkedNote != null) add(GroupAction("Add linked note", Sym.StickyNote2) { closeSlider(); onLinkedNote() })
                 if (onLinkPassage != null) add(GroupAction("Link to a passage", Sym.StickyNote2) { closeSlider(); onLinkPassage() })
                 if (onUnlink != null) add(GroupAction("Remove link to passage", Sym.LinkOff) { closeSlider(); onUnlink() })
-                if (onLinkToNote != null) add(GroupAction("Link to note", Sym.AddLink) { closeSlider(); onLinkToNote() })
+                if (link != null) {
+                    add(GroupAction("Open link", Sym.ArrowForward) { closeSlider(); link.onOpen() })
+                    add(GroupAction("Edit link", Sym.AddLink) { closeSlider(); link.onEdit() })
+                    add(GroupAction("Remove link", Sym.LinkOff) { closeSlider(); link.onRemove() })
+                } else if (onLink != null) add(GroupAction("Link", Sym.AddLink) { closeSlider(); onLink() })
                 if (onSend != null) add(GroupAction("Send to notes", Sym.MoveItem) { closeSlider(); onSend() })
             })
             // One table: its outer border, and its own selection (rows, columns, cells).
@@ -340,6 +356,7 @@ fun SelectionActionBar(
 
             ContextMenuButton("More", "More", width = 200.dp, icon = { tint -> SymIcon(Sym.MoreHoriz, size = 20.dp, tint = tint) }) { close ->
                 OiMenuItem("Cut", Sym.ContentCut, onClick = { surface.cutSelection(); close() })
+                if (onKeep != null) OiMenuItem("Save to library", Sym.Widgets, onClick = { closeSlider(); close(); onKeep() })
                 OiMenuItem("Screenshot", Sym.Screenshot, onClick = { close(); onScreenshot() })
             }
         }

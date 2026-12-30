@@ -7,6 +7,7 @@ import android.text.StaticLayout
 import io.github.parthkinkar.openink.model.TableCell
 import io.github.parthkinkar.openink.model.TableElement
 import io.github.parthkinkar.openink.model.TextElement
+import io.github.parthkinkar.openink.model.newId
 
 /** A block of cells, rows [r0]..[r1] × columns [c0]..[c1] (inclusive, any order). */
 data class CellRange(val r0: Int, val c0: Int, val r1: Int, val c1: Int) {
@@ -135,7 +136,7 @@ object Tables {
         heights.add(at, like)
         val cells = t.cells.toMutableList()
         cells.addAll(at * t.cols, List(t.cols) { TableCell() })
-        return withRowHeights(t.copy(cells = cells, rowHeights = List(t.rows + 1) { 0f }), heights.toFloatArray())
+        return withRowHeights(t.copy(cells = cells, rowHeights = List(t.rows + 1) { 0f }, rowIds = withNew(t.rowKeys, at)), heights.toFloatArray())
     }
 
     /** Inserts an empty column before [at] (0..cols), as wide as its neighbour; the table grows. */
@@ -151,8 +152,19 @@ object Tables {
                 else -> t.cell(r, c - 1)
             }
         }
-        return withColWidths(t.copy(cells = cells, colWidths = List(t.cols + 1) { 0f }), widths.toFloatArray())
+        return withColWidths(t.copy(cells = cells, colWidths = List(t.cols + 1) { 0f }, colIds = withNew(t.colKeys, at)), widths.toFloatArray())
     }
+
+    /** [keys] with a name nothing had before at [at]. */
+    private fun withNew(keys: List<String>, at: Int) = keys.toMutableList().apply { add(at, newId().take(8)) }
+
+    /** Column [c] made [width] points wide (at least [MIN_SIZE]); the table grows or shrinks to the right. */
+    fun resizeColumn(t: TableElement, c: Int, width: Float) =
+        withColWidths(t, FloatArray(t.cols) { if (it == c) maxOf(width, MIN_SIZE) else t.colWidths[it] * t.width })
+
+    /** Row [r] made [height] points tall, but not too low for its text; the table grows or shrinks downwards. */
+    fun resizeRow(t: TableElement, r: Int, height: Float) =
+        fitRows(withRowHeights(t, FloatArray(t.rows) { if (it == r) maxOf(height, MIN_SIZE) else t.rowHeights[it] * t.height }))
 
     /** Removes rows [from]..[to]; null if none would be left. The table shrinks. */
     fun deleteRows(t: TableElement, from: Int, to: Int): TableElement? {
@@ -160,7 +172,7 @@ object Tables {
         if (keep.isEmpty()) return null
         val heights = keep.map { t.rowHeights[it] * t.height }.toFloatArray()
         val cells = keep.flatMap { r -> (0 until t.cols).map { c -> t.cell(r, c) } }
-        return withRowHeights(t.copy(cells = cells, rowHeights = List(keep.size) { 0f }), heights)
+        return withRowHeights(t.copy(cells = cells, rowHeights = List(keep.size) { 0f }, rowIds = keep.map { t.rowKeys[it] }), heights)
     }
 
     fun deleteColumns(t: TableElement, from: Int, to: Int): TableElement? {
@@ -168,7 +180,7 @@ object Tables {
         if (keep.isEmpty()) return null
         val widths = keep.map { t.colWidths[it] * t.width }.toFloatArray()
         val cells = (0 until t.rows).flatMap { r -> keep.map { c -> t.cell(r, c) } }
-        return withColWidths(t.copy(cells = cells, colWidths = List(keep.size) { 0f }), widths)
+        return withColWidths(t.copy(cells = cells, colWidths = List(keep.size) { 0f }, colIds = keep.map { t.colKeys[it] }), widths)
     }
 
     /** Changes every cell in [range]. */
@@ -183,8 +195,9 @@ object Tables {
 
     // ---- Drawing ---------------------------------------------------------------------------
 
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.SQUARE }
+    // Made when first drawn: the geometry above also runs where there are no graphics (unit tests).
+    private val fill by lazy { Paint(Paint.ANTI_ALIAS_FLAG) }
+    private val line by lazy { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.SQUARE } }
 
     /** Draws [t] into [box] (table coordinates, already moved and turned). */
     fun draw(canvas: Canvas, box: RectF, t: TableElement) {

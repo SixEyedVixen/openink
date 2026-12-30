@@ -83,6 +83,7 @@ import io.github.parthkinkar.openink.canvas.PagedCanvasView
 import io.github.parthkinkar.openink.canvas.RulerKind
 import io.github.parthkinkar.openink.canvas.RulerState
 import io.github.parthkinkar.openink.canvas.SelectMode
+import io.github.parthkinkar.openink.model.TargetFilter
 import io.github.parthkinkar.openink.canvas.Tool
 import io.github.parthkinkar.openink.canvas.WidthKind
 import io.github.parthkinkar.openink.canvas.WidthPresets
@@ -109,7 +110,7 @@ internal fun ToolId.canvasTool(): Tool? = when (this) {
     ToolId.STICKY -> Tool.STICKY
     ToolId.TABLE -> Tool.TABLE
     ToolId.SPACE -> Tool.SPACE
-    ToolId.IMAGE, ToolId.RULER, ToolId.CLIPBOARD -> null
+    ToolId.IMAGE, ToolId.RULER, ToolId.CLIPBOARD, ToolId.ELEMENTS -> null
 }
 
 // ---- Bar frame ----------------------------------------------------------------------------------
@@ -576,6 +577,9 @@ internal class ToolbarState(
     val night: Boolean,
     val eraserMode: EraserMode, val onEraserMode: (EraserMode) -> Unit,
     val eraserSize: EraserSize, val onEraserSize: (EraserSize) -> Unit,
+    /** What the eraser takes and the lasso picks up. */
+    val eraserFilter: TargetFilter, val onEraserFilter: (TargetFilter) -> Unit,
+    val lassoFilter: TargetFilter, val onLassoFilter: (TargetFilter) -> Unit,
     /** App settings shown on the pen and eraser cards (also in the notebook's Settings panel). */
     val scribbleToErase: Boolean, val onScribbleToErase: (Boolean) -> Unit,
     /** How much the pen in use follows pressure (see [io.github.parthkinkar.openink.canvas.PenPressure]). */
@@ -618,6 +622,8 @@ internal class ToolbarState(
     val canPaste: Boolean, val onPaste: () -> Unit,
     val canUndo: Boolean, val canRedo: Boolean,
     val onUndo: () -> Unit, val onRedo: () -> Unit,
+    /** The panel with stickers and saved elements is open. */
+    val elementsOpen: Boolean, val onElements: () -> Unit,
     /** The Image card: Android's photo picker, or the picture on Android's clipboard. */
     val onInsertImage: () -> Unit,
     val canPasteImage: () -> Boolean, val onPasteImage: () -> Unit,
@@ -682,6 +688,7 @@ internal fun Toolbar(
                             }
                         }
                     }
+                    ToolId.ELEMENTS -> ToolButton(id.label, selected = elementsOpen, onClick = onElements) { outline -> ToolGlyph(id, outline) }
                     // An add-on, not a tool: it's shown or put away, whatever the tool.
                     ToolId.RULER -> ToolButton(id.label, selected = ruler.on, onClick = {
                         onRuler(ruler.copy(on = !ruler.on))
@@ -756,8 +763,10 @@ private fun ToolbarState.ToolGlyph(id: ToolId, outline: Color) {
     when (id) {
         ToolId.PEN -> PenTypeIcon(penType, outline, color.inkAt(night))
         ToolId.HIGHLIGHTER -> HighlighterIcon(outline, color.inkAt(night))
-        ToolId.ERASER -> EraserIcon(outline, accent = Color(0xFFF08CA0))
-        ToolId.LASSO -> LassoIcon(outline)
+        ToolId.ERASER -> FilterDot(eraserFilter != TargetFilter.ERASER_DEFAULT, warn = eraserFilter.mask and TargetFilter.PROTECTED.mask != 0) {
+            EraserIcon(outline, accent = Color(0xFFF08CA0))
+        }
+        ToolId.LASSO -> FilterDot(!lassoFilter.isAll, warn = false) { LassoIcon(outline) }
         ToolId.TAPE -> TapeGlyph(outline, Color(tape.color or 0xFF000000.toInt()).fillAt(night))
         ToolId.SHAPE -> SymIcon(Sym.Category, size = 21.dp, tint = outline)
         ToolId.TEXT -> SymIcon(Sym.TextFields, size = 21.dp, tint = outline)
@@ -767,6 +776,7 @@ private fun ToolbarState.ToolGlyph(id: ToolId, outline: Color) {
         ToolId.CLIPBOARD -> SymIcon(Sym.ContentPaste, size = 20.dp, tint = outline)
         ToolId.TABLE -> SymIcon(Sym.TableChart, size = 20.dp, tint = outline)
         ToolId.SPACE -> SymIcon(Sym.Expand, size = 21.dp, tint = outline)
+        ToolId.ELEMENTS -> SymIcon(Sym.Widgets, size = 21.dp, tint = outline)
         ToolId.IMAGE -> SymIcon(Sym.AddPhotoAlternate, size = 21.dp, tint = outline)
     }
 }
@@ -943,7 +953,7 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
                     EraserSize.entries.forEach { s -> EraserSizeButton(s, selected = s == eraserSize) { onEraserSize(s) } }
                     BarDivider(vertical)
                     tune("Eraser", Sym.InkEraser) {
-                        EraserCardContent(eraserMode, onEraserMode, eraserSize, onEraserSize, eraserGrows, onEraserGrows, eraserBackToPen, onEraserBackToPen, clearLabel, onClear)
+                        EraserCardContent(eraserMode, onEraserMode, eraserSize, onEraserSize, eraserGrows, onEraserGrows, eraserBackToPen, onEraserBackToPen, eraserFilter, onEraserFilter, clearLabel, onClear)
                     }
                 }
                 Tool.LASSO -> {
@@ -965,15 +975,16 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
                                 }
                             } else {
                                 ToolSettingsPopup("Lasso select", Sym.LassoSelect, vertical, onDismiss = { card = false }) {
-                                    LassoCardContent(selectMode, onSelectMode, canPaste, onPaste = { card = false; onPaste() }, onOpenClipboard = { history = true })
+                                    LassoCardContent(selectMode, onSelectMode, lassoFilter, onLassoFilter, canPaste, onPaste = { card = false; onPaste() }, onOpenClipboard = { history = true })
                                 }
                             }
                         }
                     }
                 }
                 Tool.SHAPE -> {
-                    ShapeOrder.forEach { k ->
-                        BarChoice(k.shortLabel, selected = k == shapeKind, onClick = { onShapeKind(k) }) { tint -> ShapeKindIcon(k, tint) }
+                    // The usual four, and the picked one if it came from the card with all shapes.
+                    (QuickShapes + shapeKind).distinct().forEach { k ->
+                        BarChoice(k.label, selected = k == shapeKind, onClick = { onShapeKind(k) }) { tint -> ShapeKindIcon(k, tint) }
                     }
                     BarDivider(vertical)
                     colours()

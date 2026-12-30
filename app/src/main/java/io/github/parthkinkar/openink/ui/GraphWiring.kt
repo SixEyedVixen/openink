@@ -25,7 +25,10 @@ import io.github.parthkinkar.openink.export.PngExporter
 import io.github.parthkinkar.openink.graph.GraphBuilder
 import io.github.parthkinkar.openink.graph.GraphLayout
 import io.github.parthkinkar.openink.graph.GraphManager
+import io.github.parthkinkar.openink.model.LinkMarkElement
+import io.github.parthkinkar.openink.model.LinkTarget
 import io.github.parthkinkar.openink.model.NotebookKind
+import io.github.parthkinkar.openink.model.target
 import io.github.parthkinkar.openink.storage.DiskDispatcher
 import io.github.parthkinkar.openink.storage.LibraryRepository
 import io.github.parthkinkar.openink.storage.ViewStates
@@ -40,7 +43,7 @@ import kotlinx.coroutines.withContext
 
 /** A page to show when a notebook opens (from a link, the graph or the Related panel), and the way back. */
 internal object NoteJump {
-    class Target(val notebookId: String, val pageId: String?, val pageIndex: Int?, val y: Float? = null)
+    class Target(val notebookId: String, val pageId: String?, val pageIndex: Int?, val spot: LinkTarget.Spot? = null)
     /** Where a followed link started: [view] is set for a jump inside one notebook. */
     class Back(val notebookId: String, val label: String, val page: Int?, val view: ViewStates.ViewState?, val to: String)
 
@@ -355,19 +358,37 @@ internal fun RelatedNotesPanelWired(
 
 /** The popover of a tapped link badge: where it goes, or that the note is gone. Null while reading. */
 @Composable
-internal fun rememberLinkTarget(markId: String, notebookId: String, pageId: String?): OnPageLinkPopoverUi? {
+internal fun rememberLinkTarget(mark: LinkMarkElement, here: String, ownPages: List<String>): OnPageLinkPopoverUi? {
     val app = LocalContext.current.applicationContext as OpeninkApp
-    val target by produceState<OnPageLinkPopoverUi?>(null, markId, notebookId, pageId) {
-        val lib = app.library.state.value
-        val n = lib.notebook(notebookId)
-        val page = if (n != null && pageId != null) withContext(DiskDispatcher) { app.graph.pageIds(notebookId).indexOf(pageId) } else null
-        value = OnPageLinkPopoverUi(
-            linkId = markId, targetNotebookId = n?.id, targetTitle = n?.title.orEmpty(),
-            targetSubtitle = listOfNotNull(lib.folderLabel(n?.folderId), page?.let { "Page ${it + 1}" }).joinToString(" · "),
-            targetMissing = n == null || page == -1,
+    val target by produceState<OnPageLinkPopoverUi?>(null, mark, ownPages) { value = linkTarget(app, mark, here, ownPages) }
+    return target
+}
+
+/**
+ * Where [mark] in notebook [here] leads, for people to read, and whether that's still there.
+ * [ownPages]: the pages of [here] as they are now (they may not be saved yet).
+ */
+internal suspend fun linkTarget(app: OpeninkApp, mark: LinkMarkElement, here: String, ownPages: List<String>): OnPageLinkPopoverUi {
+    val target = mark.target(here)
+    if (target is LinkTarget.ExternalUrl) {
+        val mail = target.url.startsWith("mailto:")
+        val shown = target.url.removePrefix("mailto:").removePrefix("https://").removePrefix("http://")
+        return OnPageLinkPopoverUi(
+            linkId = mark.id, targetNotebookId = null, targetTitle = if (mail) shown.substringBefore('?') else shown.substringBefore('/'),
+            targetSubtitle = if (mail) "Email" else target.url, web = true,
         )
     }
-    return target
+    val lib = app.library.state.value
+    val n = lib.notebook(mark.targetNotebookId)
+    val pageId = mark.targetPageId
+    val page = if (n == null || pageId == null) null
+        else if (n.id == here) ownPages.indexOf(pageId) else withContext(DiskDispatcher) { app.graph.pageIds(n.id).indexOf(pageId) }
+    val place = page?.let { "Page ${it + 1}" } ?: "A place on the canvas".takeIf { mark.targetX != null }
+    return OnPageLinkPopoverUi(
+        linkId = mark.id, targetNotebookId = n?.id, targetTitle = if (n?.id == here) place ?: n.title else n?.title.orEmpty(),
+        targetSubtitle = if (n?.id == here) "This notebook" else listOfNotNull(lib.folderLabel(n?.folderId), place).joinToString(" · "),
+        targetMissing = n == null || page == -1,
+    )
 }
 
 // ---- Link picker ------------------------------------------------------------------------------
@@ -377,7 +398,58 @@ internal fun rememberLinkTarget(markId: String, notebookId: String, pageId: Stri
  * starts on (null: none in particular); it can't link to itself.
  */
 @Composable
-internal fun LinkPicker(fromNotebookId: String, fromPageId: String?, onPick: (notebookId: String, pageId: String?) -> Unit, onDismiss: () -> Unit) {
+internal fun LinkPicker(fromNotebookId: String, fromPageId: String?, onPick: (notebookId: String, pageId: String?) -> Unit, onDismiss: () -> Unit) =
+    NotebookPicker(fromNotebookId, fromPageId, onPick = { id, page, _ -> onPick(id, page) }, onDismiss = onDismiss)
+
+/**
+ * Picks where a link made in the editor goes, on three tabs: a page or place of this notebook,
+ * another notebook, or a web or email address. [now] is where it goes already (null: a new link).
+ * [ownPages]: this notebook's pages; empty on a canvas, where [onChoosePlace] lets the user pick a
+ * place by going there.
+ */
+@Composable
+internal fun LinkEditor(
+    notebookId: String,
+    fromPageId: String?,
+    ownPages: List<String>,
+    now: LinkTarget?,
+    onChoosePlace: () -> Unit,
+    onPick: (LinkTarget) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val app = LocalContext.current.applicationContext as OpeninkApp
+    val canvas = ownPages.isEmpty()
+    var tab by remember {
+        mutableIntStateOf(when (now) {
+            is LinkTarget.ExternalUrl -> 2
+            is LinkTarget.Notebook -> 1
+            is LinkTarget.InternalPage -> 0
+            null -> if (canvas || ownPages.size > 1) 0 else 1
+        })
+    }
+    val tabs: @Composable () -> Unit = { LinkTabs(tab) { tab = it } }
+    when (tab) {
+        0 -> OwnPlacePicker(
+            pages = ownPages.mapIndexed { i, id -> LinkPickerPageUi(i, "p. ${i + 1}", isCurrentPage = id == fromPageId) },
+            canvas = canvas,
+            selected = (now as? LinkTarget.InternalPage)?.pageId?.let(ownPages::indexOf)?.takeIf { it >= 0 },
+            tabs = tabs,
+            pageThumbnail = { index -> ownPages.getOrNull(index)?.let { pageThumbnail(app, notebookId, it) } },
+            onChoosePlace = onChoosePlace,
+            onPick = { index -> ownPages.getOrNull(index)?.let { onPick(LinkTarget.InternalPage(it)) } },
+            onDismiss = onDismiss,
+        )
+        1 -> NotebookPicker(notebookId, null, tabs, onPick = { id, page, spot -> onPick(LinkTarget.Notebook(id, page, spot)) }, onDismiss = onDismiss)
+        else -> UrlPicker((now as? LinkTarget.ExternalUrl)?.url.orEmpty(), tabs, onPick = { onPick(LinkTarget.ExternalUrl(it)) }, onDismiss = onDismiss)
+    }
+}
+
+/** The list of notebooks and then the pages of one. With [tabs] on top, a canvas can also be linked at the place it was last left. */
+@Composable
+private fun NotebookPicker(
+    fromNotebookId: String, fromPageId: String?, tabs: (@Composable () -> Unit)? = null,
+    onPick: (notebookId: String, pageId: String?, spot: LinkTarget.Spot?) -> Unit, onDismiss: () -> Unit,
+) {
     val context = LocalContext.current
     val app = context.applicationContext as OpeninkApp
     val lib by app.library.state.collectAsState()
@@ -394,6 +466,14 @@ internal fun LinkPicker(fromNotebookId: String, fromPageId: String?, onPick: (no
     val pages by produceState<List<String>>(emptyList(), chosen) {
         value = chosen?.let { withContext(Dispatchers.IO) { app.graph.pageIds(it) } }.orEmpty()
     }
+    // Where a chosen canvas was last left on this tablet.
+    var atSpot by remember { mutableStateOf(false) }
+    val spot by produceState<LinkTarget.Spot?>(null, chosen) {
+        value = null
+        val id = chosen ?: return@produceState
+        if (tabs != null && lib.notebook(id)?.kind == NotebookKind.CANVAS)
+            value = withContext(DiskDispatcher) { app.viewStates.get(id) }?.let { LinkTarget.Spot(it.y, it.x, it.zoom) }
+    }
     val options = lib.notebooks.filter { it.id != fromNotebookId || (fromPageId != null && it.kind == NotebookKind.PAGES && (pageCount[it.id] ?: 0) > 1) }
     fun target(n: io.github.parthkinkar.openink.model.NotebookMeta) =
         NoteLinkTargetUi(n.id, n.title, lib.folderLabel(n.folderId), n.kind == NotebookKind.CANVAS, pageCount[n.id] ?: 0)
@@ -409,16 +489,19 @@ internal fun LinkPicker(fromNotebookId: String, fromPageId: String?, onPick: (no
             selectedNotebook = chosen?.let(lib::notebook)?.let(::target),
             pages = pages.mapIndexed { i, id -> LinkPickerPageUi(i, "p. ${i + 1}", isCurrentPage = id == fromPageId) },
             selectedPageIndex = page,
+            hasLastPlace = spot != null, atLastPlace = atSpot,
         ),
+        tabs = tabs,
+        onLastPlace = { atSpot = it },
         actions = LinkPickerActions(
             onQueryChange = { query = it; folderId = null },
             onOpenFolder = { folderId = it },
-            onSelectNotebook = { chosen = it; page = null },
+            onSelectNotebook = { chosen = it; page = null; atSpot = false },
             onBackToNotebooks = { chosen = null; page = null },
             onSelectPage = { page = it },
             onConfirm = { id, index ->
                 if (id == fromNotebookId && index == null) Toast.makeText(context, "Pick a page of this notebook", Toast.LENGTH_SHORT).show()
-                else onPick(id, index?.let(pages::getOrNull))
+                else onPick(id, index?.let(pages::getOrNull), spot.takeIf { atSpot })
             },
         ),
         onDismiss = onDismiss,

@@ -10,6 +10,8 @@ import io.github.parthkinkar.openink.audio.InkMarkBlock
 import io.github.parthkinkar.openink.audio.Recording
 import io.github.parthkinkar.openink.audio.RecordingIndex
 import io.github.parthkinkar.openink.canvas.Brushes
+import io.github.parthkinkar.openink.canvas.InkCellBlock
+import io.github.parthkinkar.openink.canvas.InkLinkBlock
 import io.github.parthkinkar.openink.canvas.InkMarks
 import io.github.parthkinkar.openink.model.NotebookKind
 import io.github.parthkinkar.openink.model.Page
@@ -376,6 +378,8 @@ object StrokeCodec {
         }
         InkMarkBlock.write(out, strokes.map(InkMarks::of))
         InkDateBlock.write(out, strokes.map(InkMarks::dateOf))
+        InkCellBlock.write(out, strokes.map(InkMarks::cellOf))
+        InkLinkBlock.write(out, strokes.map(InkMarks::linkOf))
         out.flush()
     }
 
@@ -405,6 +409,8 @@ object StrokeCodec {
         }
         for ((i, mark) in InkMarkBlock.read(data)) strokes.getOrNull(i)?.let { InkMarks.set(it, mark) }
         for ((i, at) in InkDateBlock.read(data)) strokes.getOrNull(i)?.let { InkMarks.setDate(it, at) }
+        for ((i, cell) in InkCellBlock.read(data)) strokes.getOrNull(i)?.let { InkMarks.setCell(it, cell) }
+        for ((i, link) in InkLinkBlock.read(data)) strokes.getOrNull(i)?.let { InkMarks.setLink(it, link) }
         return strokes
     }
 }

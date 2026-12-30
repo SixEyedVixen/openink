@@ -27,6 +27,7 @@ class NoteLinks(private val store: NotebookStore) {
         val text = runCatching { file.readText() }.getOrNull() ?: return emptyList()
         if (!text.contains(ElementCodec.LINK_MARK)) return emptyList()
         return runCatching { ElementCodec.decode(text) }.getOrDefault(emptyList()).filterIsInstance<LinkMarkElement>()
+            .filter { it.url == null } // web links lead to no notebook
             .map { NoteLink(it.id, notebookId, store.regionOf(file), it.targetNotebookId, it.targetPageId) }
     }
 }

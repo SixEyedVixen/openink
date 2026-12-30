@@ -47,7 +47,9 @@ import io.github.parthkinkar.openink.canvas.InfiniteCanvasView
 import io.github.parthkinkar.openink.canvas.InkSurfaceView
 import io.github.parthkinkar.openink.canvas.PagedCanvasView
 import io.github.parthkinkar.openink.canvas.SentNote
+import io.github.parthkinkar.openink.model.LinkTarget
 import io.github.parthkinkar.openink.model.PageSource
+import io.github.parthkinkar.openink.storage.ViewStates
 import io.github.parthkinkar.openink.model.newId
 import io.github.parthkinkar.openink.model.assetFiles
 import io.github.parthkinkar.openink.settings.AppSettings
@@ -177,12 +179,12 @@ class SplitState(private val app: OpeninkApp, val firstId: String) {
     // ---- Links from one side to the other ------------------------------------------------------
 
     /** Shows a place of notebook [id] if it's open on the other side than [fromSecond]. */
-    fun showElsewhere(fromSecond: Boolean, id: String, pageId: String?, pageIndex: Int?, y: Float?): Boolean {
+    fun showElsewhere(fromSecond: Boolean, id: String, pageId: String?, pageIndex: Int?, spot: LinkTarget.Spot?): Boolean {
         val other = (if (fromSecond) first else second)?.takeIf { it.notebookId == id } ?: return false
         activate(!fromSecond)
         // The notes a link was tapped in stay, also when the place is near the next page.
         holding = true
-        showPlace(other.surface, pageId, pageIndex, y)
+        showPlace(other.surface, pageId, pageIndex, spot)
         holding = false
         followed = sourceNow()?.pageId
         return true
@@ -225,11 +227,13 @@ class SplitState(private val app: OpeninkApp, val firstId: String) {
     fun saveAll() { first?.save?.invoke(); second?.save?.invoke() }
 }
 
-/** Shows a place in an open notebook: height [y] of a page if given, else the start of the page. */
-internal fun showPlace(surface: InkSurfaceView, pageId: String?, pageIndex: Int?, y: Float?) {
+/** Shows a place in an open notebook: how far down a page [spot] says, else the start of the page; on a canvas, the view [spot] says. */
+internal fun showPlace(surface: InkSurfaceView, pageId: String?, pageIndex: Int?, spot: LinkTarget.Spot?) {
+    val y = spot?.y
     val paged = surface as? PagedCanvasView
     val index = paged?.let { p -> pageId?.let { (p.regionNumber(it) ?: 0) - 1 } ?: pageIndex }
     when {
+        paged == null && spot?.x != null -> surface.restoreView(ViewStates.ViewState(null, spot.x, spot.y, spot.zoom ?: 1f))
         paged == null -> pageId?.let { surface.showTaskPlace(it, null) }
         index == null -> {}
         index < 0 -> Toast.makeText(surface.context, "That page isn't in this notebook any more", Toast.LENGTH_SHORT).show()
@@ -472,6 +476,27 @@ internal fun LinkingPill(onCancel: () -> Unit, modifier: Modifier = Modifier) {
             Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SymIcon(Sym.Link, size = 18.dp, tint = c.primary)
                 Text("Hold on the text this note is about, or circle a place with the lasso", style = OiType.LabelStrong, color = c.text, modifier = Modifier.weight(1f, fill = false))
+                OiIconButton(Sym.Close, "Cancel", onCancel, size = 40.dp, background = androidx.compose.ui.graphics.Color.Transparent)
+            }
+        }
+    }
+}
+
+/** While the user goes to the place on the canvas a new link should open. */
+@Composable
+internal fun LinkPlacePill(onHere: () -> Unit, onCancel: () -> Unit, modifier: Modifier = Modifier) {
+    val c = Oi.colors
+    Box(modifier) {
+        FloatingBar(dock = true) {
+            Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Go to the place", style = OiType.Label, color = c.textMuted)
+                Row(
+                    Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(c.primary).clickable(onClick = onHere).padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SymIcon(Sym.Link, size = 18.dp, tint = c.onPrimary)
+                    Text("Link to this place", style = OiType.LabelStrong, color = c.onPrimary)
+                }
                 OiIconButton(Sym.Close, "Cancel", onCancel, size = 40.dp, background = androidx.compose.ui.graphics.Color.Transparent)
             }
         }

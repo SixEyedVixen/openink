@@ -86,11 +86,22 @@ data class TextElement(
     private fun scaleOf(newWidth: Float) = if (width > 0f) newWidth / width else 1f
 }
 
-enum class ShapeKind { RECTANGLE, ELLIPSE, LINE, ARROW }
+/** What a [ShapeElement] is. Saved by name: never rename one. The lines of each are in canvas/ShapeOutlines.kt. */
+enum class ShapeKind(val label: String) {
+    RECTANGLE("Rectangle"), ELLIPSE("Ellipse"), LINE("Line"), ARROW("Arrow"),
+    TRIANGLE("Triangle"), DIAMOND("Diamond"), PARALLELOGRAM("Parallelogram"), TRAPEZOID("Trapezoid"),
+    BLOCK_ARROW("Block arrow"), CURVE("Curve"), POLYLINE("Connected lines"), POLYGON("Polygon"),
+    HEXAGON("Hexagon"), PIE("Pie"), STAR("Star"), SPHERE("Sphere"), CONE("Cone"), CYLINDER("Cylinder"),
+    CUBOID("Box"), PYRAMID("Pyramid"), PRISM("Prism"), HEMISPHERES("Half spheres"),
+    SINE("Sine curve"), COSINE("Cosine curve"), AXES("3D axes"), PARABOLA("Parabola"), CUBIC("Cubic curve"),
+    BRACE("Brace"), ARC("Arc"), HEART("Heart"), SPEECH_BOX("Speech box"), SPEECH_BUBBLE("Speech bubble"), THOUGHT("Thought bubble"),
+}
 
 /**
  * A clean geometric shape. LINE and ARROW run from the left-middle to the right-middle of the box
  * (rotate the box to angle them). [lineStyle] is a LineStyle name (SOLID, DASHED, LONG_DASH, DOTTED).
+ * [points] are the corners of a CURVE, POLYLINE or POLYGON: x, y, x, y… as fractions of the box
+ * (0 = centre, ±0.5 = edge). [mirrored] = drawn flipped left to right.
  */
 data class ShapeElement(
     override val id: String,
@@ -102,6 +113,8 @@ data class ShapeElement(
     val strokeWidth: Float,
     val fillArgb: Int?,
     val lineStyle: String = "SOLID",
+    val points: List<Float> = emptyList(),
+    val mirrored: Boolean = false,
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float) =
         copy(cx = cx, cy = cy, width = width, height = height, rotation = rotation, strokeWidth = strokeWidth * scaleOf(width))
@@ -267,9 +280,17 @@ data class TableElement(
     val textArgb: Int = 0xFF1B1B1F.toInt(),
     /** TextFont name of the table's text. */
     val font: String = "SANS",
+    /** Names of the rows and columns that stay with them when others are added or removed; empty = never changed ([rowKeys]). */
+    val rowIds: List<String> = emptyList(),
+    val colIds: List<String> = emptyList(),
 ) : Element() {
     val rows get() = rowHeights.size
     val cols get() = colWidths.size
+
+    /** [rowIds], or for a table without them (all older ones) a name made from the position. */
+    val rowKeys: List<String> get() = if (rowIds.size == rows) rowIds else List(rows) { "r$it" }
+    val colKeys: List<String> get() = if (colIds.size == cols) colIds else List(cols) { "c$it" }
+
     fun cell(r: Int, c: Int): TableCell = cells.getOrElse(r * cols + c) { TableCell() }
 
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float): TableElement {
@@ -323,7 +344,8 @@ data class TaskMarkElement(
 /**
  * A link to another note, made from a lasso selection or a text box. The box covers what was linked
  * and the badge at its right edge ([markSize] points across), so lassoing the writing moves the
- * badge along. Points at a notebook ([targetNotebookId]), or one page of it ([targetPageId]).
+ * badge along. Points at a notebook ([targetNotebookId]), or one page of it ([targetPageId]), or a
+ * web or email address ([url]; the notebook is "" then). [LinkTarget] is the same in one piece.
  */
 data class LinkMarkElement(
     override val id: String,
@@ -335,6 +357,12 @@ data class LinkMarkElement(
     val markSize: Float,
     /** How far down that page (points), if the link is to a place on it. */
     val targetY: Float? = null,
+    val url: String? = null,
+    /** On an infinite canvas: the place at the top left of the screen (with [targetY]), and the zoom. */
+    val targetX: Float? = null,
+    val targetZoom: Float? = null,
+    /** Ids of the objects the link belongs to (ink names its link itself; see LinkRegions). */
+    val members: List<String> = emptyList(),
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float) =
         copy(cx = cx, cy = cy, width = width, height = height, rotation = rotation, markSize = markSize * (if (this.width > 0f) width / this.width else 1f))

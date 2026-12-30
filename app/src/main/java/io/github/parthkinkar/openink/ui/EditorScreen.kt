@@ -117,6 +117,11 @@ import io.github.parthkinkar.openink.model.newId
 import io.github.parthkinkar.openink.settings.AppSettings
 import io.github.parthkinkar.openink.settings.TapAction
 import io.github.parthkinkar.openink.settings.ToolId
+import io.github.parthkinkar.openink.model.LinkMarkElement
+import io.github.parthkinkar.openink.model.LinkTarget
+import io.github.parthkinkar.openink.model.TargetFilter
+import io.github.parthkinkar.openink.model.leadingTo
+import io.github.parthkinkar.openink.model.target
 import io.github.parthkinkar.openink.settings.ToolbarPosition
 import io.github.parthkinkar.openink.storage.DiskDispatcher
 import io.github.parthkinkar.openink.storage.ClipEntry
@@ -149,6 +154,8 @@ private object ToolMemory {
     var widths = WidthKind.entries.associateWith { WidthPresets(it.defaults) }
     var eraserMode = EraserMode.PARTIAL
     var eraserSize = EraserSize.MEDIUM
+    var eraserFilter = TargetFilter.ERASER_DEFAULT
+    var lassoFilter = TargetFilter.LASSO_DEFAULT
     var stylusOnly = false
     /** A pen was used, or the user chose about fingers: "Stylus only" no longer switches itself on. */
     var penSeen = false
@@ -169,6 +176,10 @@ private object ToolMemory {
     var ruler = RulerState()
     /** The tool-settings bar is open (opened with the arrow at the end of the toolbar). */
     var optionsOpen = true
+    /** The elements panel: the chip it shows, where it is, and the pack something was saved in last. */
+    var elementsTab = io.github.parthkinkar.openink.storage.LibraryIndex.BUILT_IN
+    var elementsPlace = ElementsPlace()
+    var elementsPack = ""
     private var loaded = false
 
     /** Reads the saved choices once per app start; unknown or missing values keep the defaults. */
@@ -196,6 +207,9 @@ private object ToolMemory {
         }
         eraserMode = pick("eraserMode", EraserMode.entries.toTypedArray(), eraserMode)
         eraserSize = pick("eraserSize", EraserSize.entries.toTypedArray(), eraserSize)
+        fun filter(key: String, default: TargetFilter) = o.optJSONObject(key)?.let { s -> TargetFilter.read(default) { if (s.has(it)) s.optBoolean(it) else null } } ?: default
+        eraserFilter = filter("eraserFilter", eraserFilter)
+        lassoFilter = filter("lassoFilter", lassoFilter)
         stylusOnly = o.optBoolean("stylusOnly", stylusOnly)
         penSeen = o.optBoolean("penSeen", penSeen)
         selectMode = pick("selectMode", SelectMode.entries.toTypedArray(), selectMode)
@@ -275,6 +289,11 @@ private object ToolMemory {
             )
         }
         optionsOpen = o.optBoolean("optionsOpen", optionsOpen)
+        o.optJSONObject("elements")?.let { e ->
+            elementsTab = e.optString("tab", elementsTab)
+            elementsPack = e.optString("pack", elementsPack)
+            elementsPlace = ElementsPlace(e.optBoolean("docked", true), e.optDouble("x", 1.0).toFloat().coerceIn(0f, 1f), e.optDouble("y", 0.3).toFloat().coerceIn(0f, 1f))
+        }
     }
 
     fun toJson(): String = JSONObject()
@@ -286,6 +305,7 @@ private object ToolMemory {
             }
         })
         .put("eraserMode", eraserMode.name).put("eraserSize", eraserSize.name)
+        .put("eraserFilter", JSONObject(eraserFilter.toMap())).put("lassoFilter", JSONObject(lassoFilter.toMap()))
         .put("stylusOnly", stylusOnly).put("penSeen", penSeen).put("selectMode", selectMode.name)
         .put("tapeColor", tape.color).put("tapeThickness", tape.thickness.toDouble()).put("tapePattern", tape.pattern.name)
         .put("shapeKind", shapeKind.name).put("lineStyle", lineStyle.name).put("optionsOpen", optionsOpen)
@@ -310,6 +330,9 @@ private object ToolMemory {
             .put("fullCircle", ruler.fullCircle).put("triangle", ruler.triangle.name).put("fixedSize", ruler.fixedSize)
             .put("fx", ruler.fx.toDouble()).put("fy", ruler.fy.toDouble()).put("angle", ruler.angle.toDouble())
             .put("protractor", ruler.protractorDp.toDouble()).put("triangleSize", ruler.triangleDp.toDouble()))
+        .put("elements", JSONObject()
+            .put("tab", elementsTab).put("pack", elementsPack)
+            .put("docked", elementsPlace.docked).put("x", elementsPlace.x.toDouble()).put("y", elementsPlace.y.toDouble()))
         .put("text", JSONObject()
             .put("font", textStyle.font.name).put("size", textStyle.size)
             .put("bold", textStyle.bold).put("italic", textStyle.italic)
@@ -328,6 +351,8 @@ class EditorTools(saved: String) {
     var widths by mutableStateOf(ToolMemory.widths)
     var eraserMode by mutableStateOf(ToolMemory.eraserMode)
     var eraserSize by mutableStateOf(ToolMemory.eraserSize)
+    var eraserFilter by mutableStateOf(ToolMemory.eraserFilter)
+    var lassoFilter by mutableStateOf(ToolMemory.lassoFilter)
     var stylusOnly by mutableStateOf(ToolMemory.stylusOnly)
     var selectMode by mutableStateOf(ToolMemory.selectMode)
     var tape by mutableStateOf(ToolMemory.tape)
@@ -346,6 +371,9 @@ class EditorTools(saved: String) {
     var ruler by mutableStateOf(ToolMemory.ruler)
     var rulerBar by mutableStateOf(true)
     var optionsOpen by mutableStateOf(ToolMemory.optionsOpen)
+    var elementsTab by mutableStateOf(ToolMemory.elementsTab)
+    var elementsPlace by mutableStateOf(ToolMemory.elementsPlace)
+    var elementsPack by mutableStateOf(ToolMemory.elementsPack)
 }
 
 private fun Tool.toolId() = when (this) {
@@ -419,6 +447,8 @@ fun EditorScreen(
     var widths by tools::widths
     var eraserMode by tools::eraserMode
     var eraserSize by tools::eraserSize
+    var eraserFilter by tools::eraserFilter
+    var lassoFilter by tools::lassoFilter
     var stylusOnly by tools::stylusOnly
     var selectMode by tools::selectMode
     var tape by tools::tape
@@ -469,6 +499,9 @@ fun EditorScreen(
     var relatedPanel by remember(notebookId) { mutableStateOf(false) }
     var marksPanel by remember(notebookId) { mutableStateOf(false) }
     var featurePanel by remember(notebookId) { mutableStateOf(false) }
+    /** Stickers and saved elements; and what the lasso picked to be saved there. */
+    var elementsPanel by remember(notebookId) { mutableStateOf(false) }
+    var keeping by remember(notebookId) { mutableStateOf<io.github.parthkinkar.openink.storage.ClipContent?>(null) }
     /** Bumped with every change of the notebook's content or pages, for the list of highlights. */
     var marksTick by remember { mutableIntStateOf(0) }
     /** The focus timer card under its chip / button. */
@@ -480,6 +513,8 @@ fun EditorScreen(
     var linkAnchor by remember { mutableStateOf<InkSurfaceView.LinkAnchor?>(null) }
     var linkChange by remember { mutableStateOf<Pair<String, io.github.parthkinkar.openink.model.LinkMarkElement>?>(null) }
     var linkTap by remember { mutableStateOf<LinkTap?>(null) }
+    /** Set while the user goes to the place on this canvas a link should open: makes the link. */
+    var linkPlacing by remember(notebookId) { mutableStateOf<((LinkTarget) -> Unit)?>(null) }
     /** AI panel (summarize / explain): null = closed, else where it was opened from. */
     var aiPanel by remember(notebookId) { mutableStateOf<AiPanelSource?>(null) }
     // Search inside the notebook; opened from the library's results, it starts on that match.
@@ -898,11 +933,11 @@ fun EditorScreen(
         if (saved != null) {
             zoomLocked = saved.zoomLocked
             // Reopen where the notebook was left, unless a search result says where to go.
-            if (searchJump == null && taskJump == null && noteJump?.pageId == null && noteJump?.pageIndex == null) surface.restoreView(saved)
+            if (searchJump == null && taskJump == null && noteJump?.pageId == null && noteJump?.pageIndex == null && noteJump?.spot == null) surface.restoreView(saved)
         }
         loaded = true
         split.loaded(pane.second, OpenPane(notebookId, surface, session::flush, { !viewOnlyNow }, { notesHidden }, { hideNotesNow(it) }))
-        noteJump?.let { j -> if (j.pageId != null || j.pageIndex != null) surface.post { showPlace(surface, j.pageId, j.pageIndex, j.y) } }
+        noteJump?.let { j -> if (j.pageId != null || j.pageIndex != null || j.spot != null) surface.post { showPlace(surface, j.pageId, j.pageIndex, j.spot) } }
         taskJump?.regionKey?.let { key -> surface.post { surface.showTaskPlace(key, taskJump.markId) } }
     }
 
@@ -948,23 +983,53 @@ fun EditorScreen(
 
     // ---- Links to other notes --------------------------------------------------------------------
 
-    SideEffect { surface.onLinkMarkTap = { key, mark, x, y -> linkTap = LinkTap(key, mark, x, y) } }
-
     /** Opens a linked or related note, leaving a way back here. */
-    fun followNote(id: String, pageId: String?, pageIndex: Int?, y: Float? = null) {
+    fun followNote(id: String, pageId: String?, pageIndex: Int?, spot: LinkTarget.Spot? = null) {
         if (app.library.state.value.notebook(id) == null) return
         commitTyping()
-        if (split.showElsewhere(pane.second, id, pageId, pageIndex, y)) return // it's open beside this one
+        if (split.showElsewhere(pane.second, id, pageId, pageIndex, spot)) return // it's open beside this one
         val here = (surface as? PagedCanvasView)?.currentPageIndex()
         val label = "Back to ${title.ifEmpty { "the last note" }}" + if (here != null) " · p. ${here + 1}" else ""
         if (id == notebookId) {
-            val key = pageId ?: pageIndex?.let { (surface as? PagedCanvasView)?.pageList()?.getOrNull(it)?.id } ?: return
+            val key = pageId ?: pageIndex?.let { (surface as? PagedCanvasView)?.pageList()?.getOrNull(it)?.id }
+            if (key == null && spot == null) return
             NoteJump.push(NoteJump.Back(notebookId, label, here, surface.currentView(zoomLocked), notebookId))
-            showPlace(surface, key, null, y)
+            showPlace(surface, key, null, spot)
         } else {
             NoteJump.push(NoteJump.Back(notebookId, label, here, null, id))
-            NoteJump.open(NoteJump.Target(id, pageId, pageIndex, y))
+            NoteJump.open(NoteJump.Target(id, pageId, pageIndex, spot))
             onOpenNotebook(id)
+        }
+    }
+
+    /** This notebook's pages as they are now; none on a canvas. */
+    fun ownPages() = (surface as? PagedCanvasView)?.pageList()?.map { it.id }.orEmpty()
+
+    /** Goes where a link leads. */
+    fun openLink(mark: LinkMarkElement) {
+        when (val to = mark.target(notebookId)) {
+            is LinkTarget.ExternalUrl -> openLinkUrl(context, to.url)
+            is LinkTarget.InternalPage -> followNote(notebookId, to.pageId, null, to.spot)
+            is LinkTarget.Notebook -> followNote(to.notebookId, to.pageId, null, to.spot)
+        }
+    }
+
+    /** Opens a link, or its card when what it leads to is gone. */
+    fun tapLink(key: String, mark: LinkMarkElement, x: Float, y: Float) {
+        scope.launch {
+            if (linkTarget(app, mark, notebookId, ownPages()).targetMissing) linkTap = LinkTap(key, mark, x, y) else openLink(mark)
+        }
+    }
+
+    SideEffect {
+        // While reading or selecting, a tap opens the link; while writing, it only offers to.
+        surface.onLinkMarkTap = { key, mark, x, y -> if (viewOnly || tool == Tool.LASSO) tapLink(key, mark, x, y) else linkTap = LinkTap(key, mark, x, y) }
+        surface.linkMarkName = { mark ->
+            when (val to = mark.target(notebookId)) {
+                is LinkTarget.ExternalUrl -> to.url.removePrefix("mailto:").removePrefix("https://").removePrefix("http://")
+                is LinkTarget.InternalPage -> to.pageId?.let { surface.regionNumber(it) }?.let { "Page $it" } ?: if (surface is PagedCanvasView) "A deleted page" else "A place on this canvas"
+                is LinkTarget.Notebook -> app.library.state.value.notebook(to.notebookId)?.title ?: "A deleted note"
+            }
         }
     }
 
@@ -1063,7 +1128,7 @@ fun EditorScreen(
         val left = typed.cx - typed.width / 2
         val area = android.graphics.RectF(left, top, left + TextMeasure.textRight(typed), top + TextMeasure.height(typed))
         commitText()
-        linkAnchor = InkSurfaceView.LinkAnchor(area, (typed.fontSize * 1.1f).coerceIn(13f, 20f))
+        linkAnchor = InkSurfaceView.LinkAnchor(area, (typed.fontSize * 1.1f).coerceIn(13f, 20f), objects = setOf(typed.id))
     }
 
     // Save when the app goes to the background, and when this screen closes.
@@ -1145,12 +1210,23 @@ fun EditorScreen(
 
     // Push toolbar choices into the canvas whenever any of them changes. (Keys make this re-run on
     // change; a plain SideEffect would miss changes made inside the toolbar's own composable scope.)
-    LaunchedEffect(surface, active, tool, colors, paneColors, settings.penPressure, widths, eraserMode, eraserSize, settings.eraserGrows, stylusOnly, selectMode, viewOnly, shapeKind, lineStyle, penType, nibAngle, penPressures, favouritePens, textStyle, textColor, optionsOpen, laser, sticky, ruler, tableStyle, tape) {
+    // The elements panel is moved with many small steps: saved when it rests.
+    LaunchedEffect(active, tools.elementsTab, tools.elementsPlace, tools.elementsPack) {
+        if (!active || (ToolMemory.elementsTab == tools.elementsTab && ToolMemory.elementsPlace == tools.elementsPlace && ToolMemory.elementsPack == tools.elementsPack)) return@LaunchedEffect
+        delay(400)
+        ToolMemory.elementsTab = tools.elementsTab
+        ToolMemory.elementsPlace = tools.elementsPlace
+        ToolMemory.elementsPack = tools.elementsPack
+        app.settings.saveToolChoices(ToolMemory.toJson())
+    }
+    LaunchedEffect(surface, active, tool, colors, paneColors, settings.penPressure, widths, eraserMode, eraserSize, eraserFilter, lassoFilter, settings.eraserGrows, stylusOnly, selectMode, viewOnly, shapeKind, lineStyle, penType, nibAngle, penPressures, favouritePens, textStyle, textColor, optionsOpen, laser, sticky, ruler, tableStyle, tape) {
         if (active) {
             ToolMemory.colors = colors
             ToolMemory.widths = widths
             ToolMemory.eraserMode = eraserMode
             ToolMemory.eraserSize = eraserSize
+            ToolMemory.eraserFilter = eraserFilter
+            ToolMemory.lassoFilter = lassoFilter
             ToolMemory.stylusOnly = stylusOnly
             ToolMemory.selectMode = selectMode
             ToolMemory.tape = tape
@@ -1172,6 +1248,8 @@ fun EditorScreen(
         surface.tool = tool
         surface.eraserMode = eraserMode
         surface.eraserSize = eraserSize
+        surface.eraserFilter = eraserFilter
+        surface.lassoFilter = lassoFilter
         surface.eraserGrows = settings.eraserGrows
         surface.stylusOnly = stylusOnly
         surface.selectMode = selectMode
@@ -1217,6 +1295,7 @@ fun EditorScreen(
     // The first time a pen comes near the page, fingers stop drawing, so a resting hand leaves no marks.
     SideEffect {
         surface.hoverDot = settings.hoverDot
+        surface.onLassoFiltered = { Toast.makeText(context, "Nothing there that the lasso is set to pick up", Toast.LENGTH_SHORT).show() }
         surface.onPenDown = { toolHover.close(); backHover.close() }
         surface.onPenOverPage = { toolHover.pageSeen(); backHover.pageSeen() }
         surface.onPenSeen = {
@@ -1396,6 +1475,19 @@ fun EditorScreen(
         }
     }
 
+    /** Puts something from the elements library on the page, selected: where it was dropped ([at], pixels), or in the middle. */
+    fun insertFromLibrary(item: io.github.parthkinkar.openink.storage.LibraryItem, at: androidx.compose.ui.geometry.Offset?) {
+        scope.launch {
+            val content = withContext(DiskDispatcher) { app.elements.read(item.id) }
+            if (content == null) { Toast.makeText(context, "Couldn't read that element", Toast.LENGTH_SHORT).show(); return@launch }
+            val (cx, cy, vw, vh) = surface.visibleCenterAndSize().toList()
+            val (x, y) = at?.let { surface.docPoint(it.x, it.y) } ?: (cx to cy)
+            val size = io.github.parthkinkar.openink.storage.LibraryPlacing.scale(content.width, content.height, surface.zoomPercent() / 100f, vw, vh)
+            withLasso { surface.insertCopy(content.strokes, content.elements, content.assetDir, content.width, content.height, x, y, size) }
+            app.appScope.launch(DiskDispatcher) { app.elements.markUsed(item.id) }
+        }
+    }
+
     // The "Paste" bubble after a long press on empty paper: where, and what it would paste.
     var pasteOffer by remember { mutableStateOf<Pair<FloatArray, PasteSource>?>(null) }
     fun offerPaste(): Boolean {
@@ -1459,6 +1551,8 @@ fun EditorScreen(
         night = nightShown,
         eraserMode = eraserMode, onEraserMode = { eraserMode = it },
         eraserSize = eraserSize, onEraserSize = { eraserSize = it },
+        eraserFilter = eraserFilter, onEraserFilter = { eraserFilter = it },
+        lassoFilter = lassoFilter, onLassoFilter = { lassoFilter = it },
         scribbleToErase = settings.scribbleToErase, onScribbleToErase = app.settings::setScribbleToErase,
         onPenPressure = { setPenPressure(penType, it) },
         pixelsPerPoint = { surface.pixelsPerPoint }, fingersDraw = !stylusOnly,
@@ -1508,6 +1602,8 @@ fun EditorScreen(
         onPaste = surface::paste,
         canUndo = canUndo, canRedo = canRedo,
         onUndo = { commitTyping(); surface.undo() }, onRedo = { commitTyping(); surface.redo() },
+        elementsOpen = elementsPanel,
+        onElements = { commitTyping(); elementsPanel = !elementsPanel; if (elementsPanel) { tasksPanel = false; relatedPanel = false; marksPanel = false; aiPanel = null } },
         onInsertImage = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
         canPasteImage = {
             val cm = context.getSystemService(android.content.ClipboardManager::class.java)
@@ -1680,7 +1776,15 @@ fun EditorScreen(
                     onConvert = { showConvert = true },
                     onSummarize = { aiPanel = AiPanelSource.Lasso; tasksPanel = false; relatedPanel = false; marksPanel = false },
                     onMakeTask = { makeTaskInk = surface.selectedInk() },
-                    onLinkToNote = { linkAnchor = surface.selectionLinkAnchor() },
+                    onKeep = { keeping = surface.selectionToKeep() },
+                    onLink = { linkAnchor = surface.selectionLinkAnchor() },
+                    link = remember(selectionTick) { surface.selectionLink() }?.let { (key, mark) ->
+                        SelectedLink(
+                            onOpen = { tapLink(key, mark, selectionRect.centerX(), selectionRect.bottom) },
+                            onEdit = { linkChange = key to mark },
+                            onRemove = { surface.replaceObject(key, mark, null) },
+                        )
+                    },
                     onSend = if (canSend) ::sendSelection else null,
                     onLinkedNote = if (lone != null) null else ({ surface.lassoPassage()?.let { startLinkedNote(it, lassoReturn ?: Tool.LASSO) } }),
                     onLinkPassage = lone?.takeIf { it.second.link == null }?.let { (_, note) -> { surface.clearSelection(); linkingNote = note.id } },
@@ -1702,6 +1806,12 @@ fun EditorScreen(
             if (linkingNote != null) LinkHereBar { surface.lassoPassage()?.let(::linkWaiting) }
             else SendPrintedBar(if (canSend) ::sendSelection else null) { surface.lassoPassage()?.let { startLinkedNote(it, Tool.LASSO) } }
         }
+        keeping?.let { content ->
+            SaveToLibraryDialog(
+                content, locked = app.library.state.value.isLocked(notebookId), lastPack = tools.elementsPack,
+                onSaved = { keeping = null; tools.elementsPack = it.pack; tools.elementsTab = it.pack }, onDismiss = { keeping = null },
+            )
+        }
         if (showScreenshot) {
             ScreenshotDialog(surface, onDismiss = { showScreenshot = false })
         }
@@ -1721,6 +1831,14 @@ fun EditorScreen(
         }
         // Side panels start under the clusters (and the settings bar), where those reach over this pane.
         val panelTop = if (!area.atTop) 6.dp else BarSpan + if (position == ToolbarPosition.TOP && optionsOpen && !viewOnly) BarSpan else 6.dp
+        if (elementsPanel && loaded && !viewOnly && !searching && !tasksPanel && !relatedPanel && !marksPanel && aiPanel == null) {
+            ElementsPanel(
+                tab = tools.elementsTab, onTab = { tools.elementsTab = it },
+                place = tools.elementsPlace, onPlace = { tools.elementsPlace = it },
+                left = position == ToolbarPosition.RIGHT, top = panelTop, bottom = chrome.bottom + 6.dp,
+                onInsert = ::insertFromLibrary, onClose = { elementsPanel = false },
+            )
+        }
         if (tasksPanel && !searching) {
             EditorTasksPanel(
                 notebookId = notebookId,
@@ -1967,25 +2085,39 @@ fun EditorScreen(
         if (linkAnchor != null || linkChange != null) {
             val change = linkChange
             val anchor = linkAnchor
-            LinkPicker(
-                fromNotebookId = notebookId,
+            fun make(target: LinkTarget) {
+                if (change != null) surface.replaceObject(change.first, change.second, change.second.leadingTo(target, notebookId))
+                else if (anchor != null) surface.addLinkMark(anchor, target, notebookId)
+            }
+            LinkEditor(
+                notebookId = notebookId,
                 fromPageId = change?.first?.takeIf { surface is PagedCanvasView } ?: anchor?.let { surface.pageAt(it.area.centerX(), it.area.centerY()) },
+                ownPages = ownPages(),
+                now = change?.second?.target(notebookId),
+                onChoosePlace = { linkAnchor = null; linkChange = null; linkPlacing = ::make },
                 onDismiss = { linkAnchor = null; linkChange = null },
-                onPick = { id, page ->
-                    linkAnchor = null; linkChange = null
-                    if (change != null) surface.replaceObject(change.first, change.second, change.second.copy(targetNotebookId = id, targetPageId = page, targetY = null))
-                    else if (anchor != null) surface.addLinkMark(anchor, id, page)
+                onPick = { target -> linkAnchor = null; linkChange = null; make(target) },
+            )
+        }
+        linkPlacing?.let { make ->
+            BackHandler { linkPlacing = null }
+            LinkPlacePill(
+                onHere = {
+                    linkPlacing = null
+                    surface.currentView(zoomLocked)?.let { make(LinkTarget.InternalPage(null, LinkTarget.Spot(it.y, it.x, it.zoom))) }
                 },
+                onCancel = { linkPlacing = null },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp + chrome.bottom),
             )
         }
         linkTap?.let { tap ->
-            rememberLinkTarget(tap.mark.id, tap.mark.targetNotebookId, tap.mark.targetPageId)?.let { target ->
+            rememberLinkTarget(tap.mark, notebookId, ownPages())?.let { target ->
                 LinkPopoverPlacement(tap.x, tap.y, onDismiss = { linkTap = null }) {
                     LinkBadgePopover(
                         state = target,
                         viewOnly = viewOnly,
                         actions = OnPageLinkPopoverActions(
-                            onOpen = { followNote(tap.mark.targetNotebookId, tap.mark.targetPageId, null, tap.mark.targetY) },
+                            onOpen = { openLink(tap.mark) },
                             onChange = { linkChange = tap.key to tap.mark },
                             onRemove = { surface.replaceObject(tap.key, tap.mark, null) },
                         ),

@@ -1,0 +1,104 @@
+package io.github.parthkinkar.openink
+
+import io.github.parthkinkar.openink.canvas.Flip
+import io.github.parthkinkar.openink.canvas.ObjectEraser
+import io.github.parthkinkar.openink.canvas.ShapeOutlines
+import io.github.parthkinkar.openink.canvas.ShapePoint
+import io.github.parthkinkar.openink.model.ShapeElement
+import io.github.parthkinkar.openink.model.ShapeKind
+import io.github.parthkinkar.openink.storage.ElementCodec
+import org.json.JSONArray
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The shape tool's shapes: their lines, saving, flipping and erasing. */
+class ShapesTest {
+    private fun shape(kind: ShapeKind, w: Float = 80f, h: Float = 60f, points: List<Float> = emptyList()) =
+        ShapeElement("s", 100f, 200f, w, h, 0f, kind, 0, 1f, null, points = points)
+
+    private fun all(e: ShapeElement) = ShapeOutlines.of(e).flatMap { it.parts.flatten() }
+
+    @Test fun everyShapeFillsItsBoxAndStaysInside() {
+        for (kind in ShapeKind.entries) for ((w, h) in listOf(80f to 60f, 300f to 40f, 30f to 200f, 60f to 60f)) {
+            val p = all(shape(kind, w, h))
+            val name = "$kind $w x $h"
+            assertTrue(name, p.all { it.x.isFinite() && it.y.isFinite() })
+            // The example curve bends a little past its points; heads of arrows may stand out from flat boxes.
+            val room = if (kind in ShapeOutlines.POINT_KINDS || kind == ShapeKind.AXES || kind == ShapeKind.ARROW) 6f else 0.1f
+            assertEquals(name, -w / 2, p.minOf { it.x }, room); assertEquals(name, w / 2, p.maxOf { it.x }, room)
+            if (kind == ShapeKind.LINE || kind == ShapeKind.ARROW) continue
+            assertEquals(name, -h / 2, p.minOf { it.y }, room); assertEquals(name, h / 2, p.maxOf { it.y }, room)
+        }
+    }
+
+    @Test fun partsFollowOnFromEachOther() {
+        for (kind in ShapeKind.entries) for (o in ShapeOutlines.of(shape(kind))) {
+            for ((a, b) in o.parts.zipWithNext()) { assertEquals("$kind", a.last().x, b.first().x, 0.01f); assertEquals("$kind", a.last().y, b.first().y, 0.01f) }
+            if (o.closed) { assertEquals("$kind", o.parts.first().first().x, o.parts.last().last().x, 0.01f); assertEquals("$kind", o.parts.first().first().y, o.parts.last().last().y, 0.01f) }
+        }
+    }
+
+    @Test fun graphsAreRight() {
+        fun y(kind: ShapeKind, x: Float) = ShapeOutlines.of(kind, 32f, 10f, 1f).single().parts.single().minBy { kotlin.math.abs(it.x - x) }.y
+        assertEquals(0f, y(ShapeKind.SINE, -32f), 0.01f); assertEquals(-10f, y(ShapeKind.SINE, -16f), 0.01f); assertEquals(10f, y(ShapeKind.SINE, 16f), 0.01f)
+        assertEquals(-10f, y(ShapeKind.COSINE, -32f), 0.01f); assertEquals(10f, y(ShapeKind.COSINE, 0f), 0.01f)
+        assertEquals(10f, y(ShapeKind.PARABOLA, 0f), 0.01f); assertEquals(-10f, y(ShapeKind.PARABOLA, 32f), 0.01f)
+        assertEquals(10f, y(ShapeKind.CUBIC, -32f), 0.01f); assertEquals(-10f, y(ShapeKind.CUBIC, 32f), 0.01f)
+    }
+
+    @Test fun solidsHaveHiddenEdges() {
+        val solids = setOf(ShapeKind.SPHERE, ShapeKind.CONE, ShapeKind.CYLINDER, ShapeKind.CUBOID, ShapeKind.PYRAMID, ShapeKind.PRISM, ShapeKind.HEMISPHERES)
+        assertEquals(solids, ShapeKind.entries.filter { k -> ShapeOutlines.of(shape(k)).any { it.hidden } }.toSet())
+    }
+
+    @Test fun aShapeGrowsPointByPoint() {
+        for (kind in ShapeOutlines.POINT_KINDS) {
+            var points = listOf(ShapePoint(10f, 10f), ShapePoint(110f, 10f))
+            for (next in listOf(ShapePoint(60f, 90f), ShapePoint(-30f, 40f))) {
+                points = points + next
+                val box = ShapeOutlines.fit(kind, points)
+                val e = ShapeElement("s", box.cx, box.cy, box.width, box.height, 0f, kind, 0, 1f, null, points = box.points)
+                val back = ShapeOutlines.pointsOf(e).map { ShapePoint(it.x + e.cx, it.y + e.cy) }
+                assertEquals(points.size, back.size)
+                for ((a, b) in points.zip(back)) { assertEquals(a.x, b.x, 0.01f); assertEquals(a.y, b.y, 0.01f) }
+                assertTrue("$kind stays in its box", all(e).all { it.x in -e.width / 2 - 0.01f..e.width / 2 + 0.01f && it.y in -e.height / 2 - 0.01f..e.height / 2 + 0.01f })
+                points = back
+            }
+        }
+    }
+
+    @Test fun aFlatLineOfPointsWorks() {
+        val box = ShapeOutlines.fit(ShapeKind.POLYLINE, listOf(ShapePoint(0f, 5f), ShapePoint(50f, 5f)))
+        assertEquals(50f, box.width, 0f); assertEquals(1f, box.height, 0f); assertEquals(5f, box.cy, 0f)
+        assertEquals("two points of a polygon are a line", 1, ShapeOutlines.of(ShapeKind.POLYGON, 25f, 1f, 1f, box.points).single().parts.size)
+    }
+
+    @Test fun savedAndReadBack() {
+        for (kind in ShapeKind.entries) {
+            val e = shape(kind, points = if (kind in ShapeOutlines.POINT_KINDS) listOf(-0.5f, 0.5f, 0f, -0.5f, 0.5f, 0.25f) else emptyList()).copy(mirrored = kind == ShapeKind.BRACE)
+            assertEquals(listOf(e), ElementCodec.decode(ElementCodec.encode(listOf(e))))
+        }
+        assertFalse("files of the old shapes stay as they were", ElementCodec.encode(listOf(shape(ShapeKind.RECTANGLE))).let { "points" in it || "mirrored" in it })
+    }
+
+    @Test fun flippedShapesAreMirrorImages() {
+        for (kind in ShapeKind.entries - setOf(ShapeKind.LINE, ShapeKind.ARROW, ShapeKind.RECTANGLE, ShapeKind.ELLIPSE)) for (horizontal in listOf(true, false)) {
+            val e = shape(kind)
+            val f = Flip.element(e, horizontal, e.cx, e.cy) as ShapeElement
+            val a = Math.toRadians(f.rotation.toDouble())
+            val flipped = all(f).map { ShapePoint((it.x * Math.cos(a) - it.y * Math.sin(a)).toFloat(), (it.x * Math.sin(a) + it.y * Math.cos(a)).toFloat()) }
+            for ((p, q) in all(e).zip(flipped)) {
+                assertEquals("$kind", if (horizontal) -p.x else p.x, q.x, 0.01f); assertEquals("$kind", if (horizontal) p.y else -p.y, q.y, 0.01f)
+            }
+        }
+    }
+
+    @Test fun theEraserHitsLinesNotTheInside() {
+        val triangle = shape(ShapeKind.TRIANGLE)
+        assertTrue(ObjectEraser.touches(triangle, 100f, 230f, 101f, 230f, 2f))
+        assertFalse("inside", ObjectEraser.touches(triangle, 100f, 205f, 101f, 205f, 2f))
+        assertFalse("the box's empty corner", ObjectEraser.touches(triangle, 62f, 172f, 63f, 172f, 2f))
+    }
+}

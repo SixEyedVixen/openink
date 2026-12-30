@@ -27,12 +27,15 @@ import io.github.parthkinkar.openink.canvas.StickyFold
 import io.github.parthkinkar.openink.canvas.SelectionMath
 import io.github.parthkinkar.openink.model.Element
 import io.github.parthkinkar.openink.model.LinkBox
+import io.github.parthkinkar.openink.model.LinkMarkElement
+import io.github.parthkinkar.openink.model.LinkTarget
 import io.github.parthkinkar.openink.model.NotebookKind
 import io.github.parthkinkar.openink.model.Page
 import io.github.parthkinkar.openink.model.PdfBackground
 import io.github.parthkinkar.openink.model.PageStyle
 import io.github.parthkinkar.openink.model.Paper
 import io.github.parthkinkar.openink.model.StickyElement
+import io.github.parthkinkar.openink.model.target
 import io.github.parthkinkar.openink.storage.NotebookStore
 import java.io.File
 import java.io.OutputStream
@@ -210,7 +213,7 @@ object PdfExporter {
         // The outline of an imported PDF comes along, as far as its pages do.
         val chapters = PdfOutline.ofPages(store.assetsDir(id), sheets.map { it.page })
         val outline = if (beside) chapters else chapters + listOfNotNull(NotesSheets.outline(sheets))
-        val links = links(sheets, main, side, notes?.pages.orEmpty(), beside) + if (beside) emptyList() else NotesSheets.links(sheets)
+        val links = links(sheets, main, side, notes?.pages.orEmpty(), beside) + badgeLinks(store, id, sheets, notes, beside) + if (beside) emptyList() else NotesSheets.links(sheets)
         if (parts.size == 1 && outline.isEmpty() && links.isEmpty()) return write(parts.first(), out)
         // Parts left behind when Android stopped the app in the middle of an export.
         File(System.getProperty("java.io.tmpdir").orEmpty()).listFiles().orEmpty()
@@ -289,6 +292,35 @@ object PdfExporter {
         if (side != null && beside) {
             fun mainStyle(s: Sheet) = s.page?.style ?: s.note!!.style
             add(side, { it.note }, { mainStyle(it).width }, { s -> mainStyle(s).height / (s.note?.style ?: notesPages.firstOrNull()?.style ?: mainStyle(s)).height })
+        }
+        return out
+    }
+
+    /**
+     * The link badges on the sheets, as places in the PDF: web and email addresses, and pages that
+     * are in the PDF too. Links to other notebooks have nowhere to lead in a file.
+     */
+    private fun badgeLinks(store: NotebookStore, id: String, sheets: List<Sheet>, notes: Notes?, beside: Boolean): List<PdfJoiner.Link> {
+        val out = ArrayList<PdfJoiner.Link>()
+        fun add(notebookId: String, page: Page, sheet: Int, left: Float, scale: Float) {
+            for (e in store.readPageElements(notebookId, page.id)) {
+                if (e !is LinkMarkElement) continue
+                val box = PdfLinkPlaces.box(e, left, scale, page.style.width, page.style.height) ?: continue
+                when (val to = e.target(notebookId)) {
+                    is LinkTarget.ExternalUrl -> LinkTarget.normalizeUrl(to.url)?.let { out += PdfJoiner.Link(sheet, box, -1, 0f, it) }
+                    is LinkTarget.InternalPage, is LinkTarget.Notebook -> {
+                        val at = sheets.indexOfFirst { (e.targetNotebookId == id && it.page?.id == e.targetPageId && it.page != null) || (notes != null && e.targetNotebookId == notes.id && it.note?.id == e.targetPageId && it.note != null) }
+                        if (at >= 0) out += PdfJoiner.Link(sheet, box, at, e.targetY ?: 0f)
+                    }
+                }
+            }
+        }
+        sheets.forEachIndexed { i, sheet ->
+            sheet.page?.let { add(id, it, i, 0f, 1f) }
+            val note = sheet.note
+            if (notes != null && note != null) {
+                if (beside) { val main = sheet.page?.style ?: note.style; add(notes.id, note, i, main.width, main.height / note.style.height) } else add(notes.id, note, i, 0f, 1f)
+            }
         }
         return out
     }
@@ -375,6 +407,22 @@ object PdfExporter {
                 val box = RectF(r.left, r.top, r.right, r.bottom).also(m::mapRect)
                 val at = floatArrayOf(0f, note.link.bounds.top - 24f).also(target::mapPoints)
                 links += PdfJoiner.Link(from, LinkBox(box.left, box.top, box.right, box.bottom), to, maxOf(0f, at[1]))
+            }
+            for (e in elements) {
+                if (e !is LinkMarkElement) continue
+                val r = PdfLinkPlaces.box(e) ?: continue
+                val (from, m) = sheetOf((r.top + r.bottom) / 2)
+                val box = RectF(r.left, r.top, r.right, r.bottom).also(m::mapRect)
+                val place = LinkBox(box.left, box.top, box.right, box.bottom)
+                when (val to = e.target(id)) {
+                    is LinkTarget.ExternalUrl -> LinkTarget.normalizeUrl(to.url)?.let { links += PdfJoiner.Link(from, place, -1, 0f, it) }
+                    is LinkTarget.InternalPage -> to.spot?.let { spot ->
+                        val (sheet, target) = sheetOf(spot.y)
+                        val at = floatArrayOf(0f, spot.y).also(target::mapPoints)
+                        links += PdfJoiner.Link(from, place, sheet, maxOf(0f, at[1]))
+                    }
+                    is LinkTarget.Notebook -> {}
+                }
             }
         }
 

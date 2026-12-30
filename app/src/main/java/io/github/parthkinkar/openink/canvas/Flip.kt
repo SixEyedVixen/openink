@@ -29,8 +29,12 @@ internal object Flip {
         val turned = if (horizontal) -e.rotation else 180f - e.rotation
         return when (e) {
             is ImageElement -> (at(turned) as ImageElement).copy(mirrored = !e.mirrored)
-            // A line runs left to right in its box: pointing the other way is half a turn.
-            is ShapeElement -> at(if (horizontal && (e.shape == ShapeKind.LINE || e.shape == ShapeKind.ARROW)) 180f - e.rotation else -e.rotation)
+            is ShapeElement -> when (e.shape) {
+                // A line runs left to right in its box: pointing the other way is half a turn.
+                ShapeKind.LINE, ShapeKind.ARROW -> at(if (horizontal) 180f - e.rotation else -e.rotation)
+                ShapeKind.RECTANGLE, ShapeKind.ELLIPSE -> at(-e.rotation)
+                else -> (at(turned) as ShapeElement).copy(mirrored = !e.mirrored)
+            }
             // The circle stays on its side of the writing, so the box gives up the room on the other one.
             is TaskMarkElement -> aside(-e.rotation, if (horizontal) -e.markSize * TASK_ROOM else 0f, cx, cy, ::at)
             is LinkMarkElement -> aside(-e.rotation, if (horizontal && e.width > e.markSize * LINK_ROOM) e.markSize * LINK_ROOM else 0f, cx, cy, ::at)

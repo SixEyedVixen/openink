@@ -47,6 +47,20 @@ internal fun LinkButton(links: List<Link>, onOpened: () -> Unit) {
     chosen?.let { uri -> LinkDialog(uri, onDismiss = { chosen = null }, onOpened = { chosen = null; onOpened() }) }
 }
 
+/** Opens the address of a link the user made, in the browser or email app. Only web and email addresses, whatever a file says. */
+internal fun openLinkUrl(context: android.content.Context, url: String) {
+    val safe = io.github.parthkinkar.openink.model.LinkTarget.normalizeUrl(url)
+    if (safe == null) { Toast.makeText(context, "This address can't be opened", Toast.LENGTH_SHORT).show(); return }
+    val mail = safe.startsWith("mailto:")
+    try {
+        val open = Intent(if (mail) Intent.ACTION_SENDTO else Intent.ACTION_VIEW, Uri.parse(safe)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (!mail) open.addCategory(Intent.CATEGORY_BROWSABLE)
+        context.startActivity(open)
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(context, if (mail) "No email app found" else "No app can open this link", Toast.LENGTH_SHORT).show()
+    }
+}
+
 /**
  * Shows where a link goes before opening it (handwriting and scans can be misread): Open (the
  * browser or mail app), Copy, Cancel, or "Not a link" (this address is never offered again).

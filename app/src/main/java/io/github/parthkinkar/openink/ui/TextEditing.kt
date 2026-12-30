@@ -238,7 +238,7 @@ internal fun TextOptions(
     }
     BarSymChoice(Sym.CheckBox, if (onChecklist == null) "Checklist: tap into a text box first" else "Checklist", checklist) { onChecklist?.invoke() }
     if (onLinkToNote != null) {
-        BarSymChoice(Sym.AddLink, "Link to note", false) { onLinkToNote() }
+        BarSymChoice(Sym.AddLink, "Link", false) { onLinkToNote() }
     }
     BarDivider(vertical)
 

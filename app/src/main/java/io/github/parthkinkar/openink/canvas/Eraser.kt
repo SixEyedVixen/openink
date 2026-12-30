@@ -124,8 +124,9 @@ object Eraser {
 
 /**
  * Whether an eraser swipe touches an object (region coordinates). Text boxes are hit anywhere
- * inside; link badges on their circle; shapes only on their outline (like erasing a drawn line). Pictures and PDF pages are
- * never erased (delete them with the lasso).
+ * inside, and so are pictures, tables and sticky notes (only asked about when the eraser's filter
+ * has them on); link badges on their circle; shapes only on their outline (like erasing a drawn
+ * line). PDF pages and to-do ticks are never erased (delete them with the lasso).
  */
 object ObjectEraser {
 
@@ -144,7 +145,10 @@ object ObjectEraser {
                 segmentNearBox(p, hw, hh) || segDist(p, -hw, -hh, hw, -hh) <= r ||
                     segDist(p, hw, -hh, hw, hh) <= r || segDist(p, hw, hh, -hw, hh) <= r ||
                     segDist(p, -hw, hh, -hw, -hh) <= r
-            is io.github.parthkinkar.openink.model.TextElement -> segmentNearBox(p, hw + r, hh + r)
+            is io.github.parthkinkar.openink.model.TextElement,
+            is io.github.parthkinkar.openink.model.ImageElement,
+            is io.github.parthkinkar.openink.model.TableElement,
+            is io.github.parthkinkar.openink.model.StickyElement -> segmentNearBox(p, hw + r, hh + r)
             is io.github.parthkinkar.openink.model.ShapeElement -> {
                 val reach = r + e.strokeWidth / 2
                 when (e.shape) {
@@ -161,6 +165,9 @@ object ObjectEraser {
                             segDist(p, (hw * kotlin.math.cos(t0)).toFloat(), (hh * kotlin.math.sin(t0)).toFloat(),
                                 (hw * kotlin.math.cos(t1)).toFloat(), (hh * kotlin.math.sin(t1)).toFloat()) <= reach
                         }
+                    }
+                    else -> ShapeOutlines.of(e).any { o ->
+                        o.parts.any { part -> (0 until part.size - 1).any { i -> segDist(p, part[i].x, part[i].y, part[i + 1].x, part[i + 1].y) <= reach } }
                     }
                 }
             }

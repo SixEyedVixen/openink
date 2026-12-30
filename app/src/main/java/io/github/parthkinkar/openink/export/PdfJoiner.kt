@@ -18,8 +18,23 @@ import java.io.RandomAccessFile
  */
 object PdfJoiner {
 
-    /** A tappable place: [box] on page [from] (0-based, points from its top-left corner) leads to height [y] of page [to]. */
-    class Link(val from: Int, val box: LinkBox, val to: Int, val y: Float)
+    /**
+     * A tappable place: [box] on page [from] (0-based, points from its top-left corner) leads to
+     * height [y] of page [to], or to the web or email address [uri].
+     */
+    class Link(val from: Int, val box: LinkBox, val to: Int, val y: Float, val uri: String? = null)
+
+    /** An address as a PDF string: plain ASCII, with what would end the string escaped. */
+    private fun uriText(uri: String) = buildString {
+        for (b in uri.toByteArray(Charsets.UTF_8)) {
+            val v = b.toInt() and 0xFF
+            when {
+                v == '('.code || v == ')'.code || v == '\\'.code -> append('\\').append(v.toChar())
+                v in 0x21..0x7E -> append(v.toChar())
+                else -> append("%%%02X".format(java.util.Locale.ROOT, v))
+            }
+        }
+    }
 
     /**
      * [outline]: chapters to write into the PDF; they lead to its pages (0-based) and heights from
@@ -68,13 +83,14 @@ object PdfJoiner {
         }
         for (l in links) {
             val on = sheets[l.from]
-            val to = sheets[l.to]
+            val to = sheets.getOrNull(l.to)?.takeIf { l.uri == null }
             fun n(v: Float) = "%.2f".format(java.util.Locale.ROOT, v)
             offsets += w.count
             w.text(
                 "${offsets.size - 1} 0 obj\n<</Type /Annot/Subtype /Link/Border [0 0 0]" +
                     "/Rect [${n(l.box.left)} ${n(on.height - l.box.bottom)} ${n(l.box.right)} ${n(on.height - l.box.top)}]" +
-                    "/Dest [${to.id} 0 R /XYZ null ${n((to.height - l.y).coerceIn(0f, to.height))} null]>>\nendobj\n",
+                    (if (to != null) "/Dest [${to.id} 0 R /XYZ null ${n((to.height - l.y).coerceIn(0f, to.height))} null]" else "/A <</S /URI/URI (${uriText(l.uri.orEmpty())})>>") +
+                    ">>\nendobj\n",
             )
         }
         offsets[1] = w.count

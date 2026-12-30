@@ -128,7 +128,7 @@ object InkMarkBlock {
 }
 
 /**
- * The last optional part of an `.ink` file, after [InkMarkBlock]: when each highlighter stroke was
+ * An optional part of an `.ink` file, after [InkMarkBlock]: when each highlighter stroke was
  * drawn. Older app versions don't read this far.
  *
  * ```
@@ -148,9 +148,11 @@ object InkDateBlock {
         dates.forEachIndexed { i, at -> if (at != 0L) { out.writeInt(i); out.writeLong(at) } }
     }
 
-    /** The dates by stroke index; empty for files without them. */
+    /** The dates by stroke index; empty for files without them ([data] must support mark/reset). */
     fun read(data: DataInputStream): Map<Int, Long> = try {
-        if (data.readInt() != MAGIC) emptyMap()
+        data.mark(4)
+        // Something else follows (InkCellBlock): left for its own reader.
+        if (data.readInt() != MAGIC) { data.reset(); emptyMap() }
         else HashMap<Int, Long>().also { out -> repeat(data.readInt()) { out[data.readInt()] = data.readLong() } }
     } catch (_: java.io.IOException) {
         emptyMap()

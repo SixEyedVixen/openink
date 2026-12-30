@@ -374,7 +374,7 @@ internal fun LinkBadgePopover(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(38.dp, 48.dp).clip(RoundedCornerShape(8.dp)).background(c.desk).border(1.dp, c.outline, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
                     if (thumbnail != null) androidx.compose.foundation.Image(thumbnail, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.size(38.dp, 48.dp))
-                    else SymIcon(Sym.Description, size = 18.dp, tint = c.primary)
+                    else SymIcon(if (state.web) Sym.Link else Sym.Description, size = 18.dp, tint = c.primary)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(state.targetTitle, style = OiType.CardTitle.copy(fontSize = 14.5.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)

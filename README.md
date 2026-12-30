@@ -50,7 +50,8 @@ is about 47 MB; AI models are separate, optional downloads.
 - **Pen, highlighter, eraser**: each tool keeps its own colour, stroke widths you set as numbers, a partial or whole-stroke
   eraser (it also erases shapes, and text word by word) that can grow while you rub fast, optional scribble-to-erase (scribble over
   writing with the pen to remove it), pen colours that adapt to dark paper, a colour wheel for any colour, and colour palettes you
-  can edit (the pencil beside the colours: remove, add or replace them).
+  can edit (the pencil beside the colours: remove, add or replace them). You choose what the eraser removes, such as
+  only the highlighter; tables, pictures and sticky notes are safe until you switch them on.
   Each tool's settings sit in a fold-away bar, so the toolbar stays short
 - **Four pens**: ballpoint, fountain (pressure and speed shape the line), calligraphy (a flat nib whose
   angle you set) and brush (from hair-thin to very thick). Each keeps its own colour, widths and pressure sensitivity, and
@@ -62,13 +63,15 @@ is about 47 MB; AI models are separate, optional downloads.
   slider evens out small shakes (off at first)
 - **Insert space**: drag down to push everything below down, or up to close a gap, on pages and on the
   canvas. What no longer fits on a page goes to a new page right after it
-- **Shapes**: lines, arrows, rectangles and ellipses
+- **Shapes**: 33 of them in the shape tool's card: lines and arrows, flat shapes from triangle to heart, solids with their
+  hidden edges dashed, sine, cosine, parabola and cubic curves, 3D axes, braces and speech bubbles. Curves, connected
+  lines and polygons are drawn point by point: drag the first line, tap the next points, tap the last one again to finish
 - **Text boxes typed right on the page**: draw a box and type (or write into it with the
   stylus), with fonts, any size, bold, italic, underline, strikethrough, alignment, colour and
   background
 - **Lasso** (freehand or rectangle): move, resize, rotate (with a live slider), flip horizontally or
   vertically (typed text stays readable), duplicate, recolour, change thickness, pen or line style
-  (dashed, dotted), copy, cut, paste, delete, screenshot. A short bar beside what you picked, with similar actions grouped in small menus
+  (dashed, dotted), copy, cut, paste, delete, screenshot. It can pick only some kinds of things, such as only handwriting. A short bar beside what you picked, with similar actions grouped in small menus
 - **Tidy up handwriting**: lasso your writing and pick Writing → Tidy up. Sloping lines become level, words get
   about the same size and even gaps, and lines sit on the paper's ruled or grid lines. A slider sets
   how much, from as you wrote it to fully tidy. Your letters keep their own shapes
@@ -108,12 +111,17 @@ is about 47 MB; AI models are separate, optional downloads.
   restart); tap one to paste it. **Press and hold** empty paper with a finger to paste there,
   whether it's ink or objects from Openink or a picture or text copied in another app; press and
   hold a picture or sticky note to select it
+- **Stickers and elements**: a library that keeps what you save with the lasso (writing, shapes, tables, pictures; it
+  stays editable) and pictures you import (PNG, WebP, simple SVG). Tap one to insert it or drag it to its place.
+  Packs, favourites, names and tags keep it tidy; a pack can be saved as a file and opened on another tablet. Callouts,
+  arrows, checkboxes and study labels are included. It's in the notes folder, but not synced to Drive
 - **Tables**: tap or drag with the table tool; header row and column, border width and colour, fill.
   Tap a cell to type in it (rows grow with the text); press and hold, then drag, to pick cells and
   colour them, make them bold, align them, insert or delete rows and columns. Add rows and columns
   with the + at the corner, give every row or column the same size, resize from the corners, or
   select the table with the lasso to turn it, duplicate it or change its outer border; a text card
-  sets size, font, style, alignment and colour for the table or picked cells
+  sets size, font, style, alignment and colour for the table or picked cells. What you write in a cell by hand moves
+  and resizes with it
 - **Open links**: press and hold a web or email address in your notes (typed, handwritten or PDF
   text) and tap the link button; the address is shown before your browser or mail app opens it.
   **Links inside imported PDFs** open with a quick tap of the pen or a finger: web and email links,
@@ -232,8 +240,9 @@ is about 47 MB; AI models are separate, optional downloads.
   forest birds, stream, fireplace, café, night crickets and train. Or add your own audio files
   (MP3, WAV, FLAC, OGG, M4A). Sounds play during focus only and pause for breaks, for other apps'
   audio and when headphones are unplugged
-- **Links and graph**: link handwriting (with the lasso) or a text box to another notebook or page;
-  a small badge opens it, with a way back. The library's **Graph** page draws your notebooks and
+- **Links and graph**: link anything you pick with the lasso, or a text box, to a page or a place in this notebook, to
+  another notebook, or to a web or email address; a small badge opens it, with a way back. Links to pages and
+  addresses also work in an exported PDF. The library's **Graph** page draws your notebooks and
   what connects them: your links, tags and the **key terms** notes share, found on the tablet
   without AI. Filter by kind or folder, focus on one notebook, hide a term or turn it into a tag,
   and see which notes nothing links to. A **Related notes** panel does the same inside a notebook

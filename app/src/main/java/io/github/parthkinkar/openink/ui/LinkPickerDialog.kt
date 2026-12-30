@@ -23,13 +23,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.parthkinkar.openink.model.LinkTarget
 
 /**
  * Dialog for picking a target notebook (search, recent, folders) and optionally a specific page
@@ -44,14 +52,21 @@ internal fun LinkPickerDialog(
     pageThumbnail: @Composable (Int) -> androidx.compose.ui.graphics.ImageBitmap? = { null },
     /** The picked notebook is locked: a lock in place of its pages. */
     pagesHidden: Boolean = false,
+    /** Shown under the title while no notebook is picked. */
+    tabs: (@Composable () -> Unit)? = null,
+    /** For a picked canvas: link to the place it was last left at (or to the canvas as a whole). */
+    onLastPlace: (Boolean) -> Unit = {},
 ) {
+    // Without tabs a canvas has nothing more to pick.
+    fun pick(nb: NoteLinkTargetUi) = if (nb.isCanvas && tabs == null) actions.onConfirm(nb.notebookId, null) else actions.onSelectNotebook(nb.notebookId)
     val c = Oi.colors
     val target = state.selectedNotebook
     OiDialog(onDismiss = onDismiss, width = 500.dp, gap = 14.dp) {
         DlgTitle(
-            title = if (target == null) "Link to note or page" else "Pick page in ${target.title}",
+            title = if (target == null) (if (tabs != null) "Link" else "Link to note or page") else if (target.isCanvas) "Link to ${target.title}" else "Pick page in ${target.title}",
             sym = Sym.AddLink,
         )
+        if (target == null) tabs?.invoke()
 
         if (target == null) {
             OiSearchField(
@@ -82,20 +97,12 @@ internal fun LinkPickerDialog(
                     if (state.notebooksInFolder.isEmpty()) {
                         Text("No notebooks in this folder", style = OiType.Body, color = c.textMuted)
                     } else {
-                        state.notebooksInFolder.forEach { nb ->
-                            TargetNotebookRow(nb) {
-                                if (nb.isCanvas) actions.onConfirm(nb.notebookId, null) else actions.onSelectNotebook(nb.notebookId)
-                            }
-                        }
+                        state.notebooksInFolder.forEach { nb -> TargetNotebookRow(nb) { pick(nb) } }
                     }
                 } else {
                     if (state.recentNotebooks.isNotEmpty()) {
                         Text(if (state.query.isBlank()) "RECENT" else "MATCHES", style = OiType.Caps, color = c.textMuted)
-                        state.recentNotebooks.forEach { nb ->
-                            TargetNotebookRow(nb) {
-                                if (nb.isCanvas) actions.onConfirm(nb.notebookId, null) else actions.onSelectNotebook(nb.notebookId)
-                            }
-                        }
+                        state.recentNotebooks.forEach { nb -> TargetNotebookRow(nb) { pick(nb) } }
                     }
                     if (state.folders.isNotEmpty()) {
                         Spacer(Modifier.height(2.dp))
@@ -119,40 +126,128 @@ internal fun LinkPickerDialog(
             }
         } else {
             // Step 2: Whole notebook first, then page thumbnails grid (current page disabled).
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (state.selectedPageIndex == null) c.primarySoft else c.field)
-                    .border(1.dp, if (state.selectedPageIndex == null) c.primary else c.outline, RoundedCornerShape(12.dp))
-                    .clickable { actions.onSelectPage(null) }
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SymIcon(Sym.MenuBook, size = 18.dp, tint = if (state.selectedPageIndex == null) c.onPrimarySoft else c.primary)
-                Text(
-                    "Whole notebook",
-                    style = OiType.LabelStrong.copy(fontSize = 13.5.sp),
-                    color = if (state.selectedPageIndex == null) c.onPrimarySoft else c.text,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    "${target.pageCount} ${if (target.pageCount == 1) "page" else "pages"}",
-                    style = OiType.Meta,
-                    color = if (state.selectedPageIndex == null) c.onPrimarySoft else c.textMuted,
-                )
+            if (target.isCanvas) {
+                TargetWholeRow("Whole canvas", "Opens where it was left", !state.atLastPlace) { onLastPlace(false) }
+                if (state.hasLastPlace) TargetWholeRow("The place I last looked at there", "", state.atLastPlace) { onLastPlace(true) }
+            } else {
+                TargetWholeRow("Whole notebook", "${target.pageCount} ${if (target.pageCount == 1) "page" else "pages"}", state.selectedPageIndex == null) { actions.onSelectPage(null) }
+                TargetPageGrid(state.pages, state.selectedPageIndex, pagesHidden, pageThumbnail) { actions.onSelectPage(it) }
             }
 
+            DlgActions(
+                start = {
+                    DlgButton("Back", actions.onBackToNotebooks, kind = DlgKind.Quiet, sym = Sym.ArrowBack, padding = PaddingValues(horizontal = 12.dp))
+                },
+            ) {
+                DlgButton("Cancel", onDismiss, kind = DlgKind.Quiet)
+                val confirmLabel = state.selectedPageIndex?.let { "Link to p. ${it + 1}" } ?: if (target.isCanvas) "Link canvas" else "Link notebook"
+                DlgButton(confirmLabel, { actions.onConfirm(target.notebookId, state.selectedPageIndex) }, kind = DlgKind.Primary)
+            }
+        }
+    }
+}
+
+/** The tabs of the editor's link dialog. */
+@Composable
+internal fun LinkTabs(selected: Int, onSelect: (Int) -> Unit) = TextSegmented(listOf("This notebook", "Another notebook", "Web URL"), selected, onSelect)
+
+/** "This notebook": its pages, or a way to pick a place on its canvas. */
+@Composable
+internal fun OwnPlacePicker(
+    pages: List<LinkPickerPageUi>,
+    canvas: Boolean,
+    selected: Int?,
+    tabs: @Composable () -> Unit,
+    pageThumbnail: @Composable (Int) -> androidx.compose.ui.graphics.ImageBitmap?,
+    onChoosePlace: () -> Unit,
+    onPick: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = Oi.colors
+    var chosen by remember { mutableStateOf(selected) }
+    OiDialog(onDismiss = onDismiss, width = 500.dp, gap = 14.dp) {
+        DlgTitle("Link", Sym.AddLink)
+        tabs()
+        when {
+            canvas -> Text("Move the canvas to the place the link should open, zoomed the way you want it, then tap “Link to this place”.", style = OiType.Body, color = c.textMuted)
+            pages.size < 2 -> Text("This notebook has only one page.", style = OiType.Body, color = c.textMuted)
+            else -> TargetPageGrid(pages, chosen, hidden = false, pageThumbnail) { chosen = it }
+        }
+        DlgActions {
+            DlgButton("Cancel", onDismiss, kind = DlgKind.Quiet)
+            val page = chosen
+            if (canvas) DlgButton("Choose a place", onChoosePlace, kind = DlgKind.Primary)
+            else if (page != null) DlgButton("Link to p. ${page + 1}", { onPick(page) }, kind = DlgKind.Primary)
+        }
+    }
+}
+
+/** "Web URL": a web or email address, checked before it's taken. */
+@Composable
+internal fun UrlPicker(start: String, tabs: @Composable () -> Unit, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val c = Oi.colors
+    val shown = start.removePrefix("mailto:")
+    var typed by remember { mutableStateOf(TextFieldValue(shown, TextRange(shown.length))) }
+    var tried by remember { mutableStateOf(false) }
+    val url = LinkTarget.normalizeUrl(typed.text)
+    val wrong = tried && url == null
+    fun done() { if (url != null) onPick(url) else tried = true }
+    OiDialog(onDismiss = onDismiss, width = 500.dp, gap = 14.dp) {
+        DlgTitle("Link", Sym.AddLink)
+        tabs()
+        OiTextField(
+            typed, { typed = it; tried = false }, Modifier.fillMaxWidth(),
+            leading = { SymIcon(if (url?.startsWith("mailto:") == true) Sym.Mail else Sym.Link, size = 18.dp, tint = c.textMuted) },
+            placeholder = "example.com or name@example.com", onDone = ::done, error = wrong, keyboardType = KeyboardType.Uri,
+        )
+        Text(
+            if (wrong) "That isn't a web or email address." else url?.let { "Opens ${it.removePrefix("mailto:")}" } ?: "Opens in your browser or email app.",
+            style = OiType.Meta, color = if (wrong) c.danger else c.textMuted,
+        )
+        DlgActions {
+            DlgButton("Cancel", onDismiss, kind = DlgKind.Quiet)
+            DlgButton("Link", ::done, kind = DlgKind.Primary)
+        }
+    }
+}
+
+/** One choice for a picked notebook as a whole. */
+@Composable
+private fun TargetWholeRow(label: String, detail: String, selected: Boolean, onClick: () -> Unit) {
+    val c = Oi.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) c.primarySoft else c.field)
+            .border(1.dp, if (selected) c.primary else c.outline, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        SymIcon(Sym.MenuBook, size = 18.dp, tint = if (selected) c.onPrimarySoft else c.primary)
+        Text(label, style = OiType.LabelStrong.copy(fontSize = 13.5.sp), color = if (selected) c.onPrimarySoft else c.text, modifier = Modifier.weight(1f))
+        Text(detail, style = OiType.Meta, color = if (selected) c.onPrimarySoft else c.textMuted)
+    }
+}
+
+/** Page tiles to pick one from (the page the link starts on is greyed out). */
+@Composable
+private fun TargetPageGrid(
+    pages: List<LinkPickerPageUi>, selectedIndex: Int?, hidden: Boolean,
+    pageThumbnail: @Composable (Int) -> androidx.compose.ui.graphics.ImageBitmap?, onSelect: (Int) -> Unit,
+) {
+    val c = Oi.colors
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 86.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(state.pages, key = { it.pageIndex }) { page ->
-                    val selected = state.selectedPageIndex == page.pageIndex
+                items(pages, key = { it.pageIndex }) { page ->
+                    val selected = selectedIndex == page.pageIndex
                     val bg = if (selected) c.primarySoft else c.desk
                     val border = if (selected) c.primary else c.outline
                     Column(
@@ -161,7 +256,7 @@ internal fun LinkPickerDialog(
                             .alpha(if (page.isCurrentPage) 0.45f else 1f)
                             .background(bg)
                             .border(1.dp, border, RoundedCornerShape(12.dp))
-                            .clickable(enabled = !page.isCurrentPage) { actions.onSelectPage(page.pageIndex) }
+                            .clickable(enabled = !page.isCurrentPage) { onSelect(page.pageIndex) }
                             .padding(8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -170,10 +265,10 @@ internal fun LinkPickerDialog(
                             Modifier
                                 .size(48.dp, 62.dp)
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(if (pagesHidden) c.desk else Color.White)
+                                .background(if (hidden) c.desk else Color.White)
                                 .border(0.5.dp, c.outline, RoundedCornerShape(6.dp)),
                         ) {
-                            if (pagesHidden) SymIcon(Sym.Lock, size = 20.dp, tint = c.textMuted, contentDescription = "Locked", modifier = Modifier.align(Alignment.Center))
+                            if (hidden) SymIcon(Sym.Lock, size = 20.dp, tint = c.textMuted, contentDescription = "Locked", modifier = Modifier.align(Alignment.Center))
                             else pageThumbnail(page.pageIndex)?.let {
                                 androidx.compose.foundation.Image(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.size(48.dp, 62.dp))
                             }
@@ -187,18 +282,6 @@ internal fun LinkPickerDialog(
                     }
                 }
             }
-
-            DlgActions(
-                start = {
-                    DlgButton("Back", actions.onBackToNotebooks, kind = DlgKind.Quiet, sym = Sym.ArrowBack, padding = PaddingValues(horizontal = 12.dp))
-                },
-            ) {
-                DlgButton("Cancel", onDismiss, kind = DlgKind.Quiet)
-                val confirmLabel = state.selectedPageIndex?.let { "Link to p. ${it + 1}" } ?: "Link notebook"
-                DlgButton(confirmLabel, { actions.onConfirm(target.notebookId, state.selectedPageIndex) }, kind = DlgKind.Primary)
-            }
-        }
-    }
 }
 
 @Composable

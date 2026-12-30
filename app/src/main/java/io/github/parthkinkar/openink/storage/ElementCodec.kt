@@ -56,6 +56,10 @@ object ElementCodec {
             is ShapeElement -> o.put("type", "shape").put("shape", e.shape.name)
                 .put("stroke", e.strokeArgb).put("strokeWidth", e.strokeWidth.toDouble())
                 .put("fill", e.fillArgb ?: JSONObject.NULL).put("lineStyle", e.lineStyle)
+                .apply {
+                    if (e.points.isNotEmpty()) put("points", JSONArray(e.points.map { it.toDouble() }))
+                    if (e.mirrored) put("mirrored", true)
+                }
             is StickyElement -> o.put("type", "sticky").put("text", e.text)
                 .put("fontSize", e.fontSize.toDouble()).put("color", e.textArgb).put("fill", e.fillArgb)
                 .put("baseHeight", e.baseHeight.toDouble())
@@ -81,11 +85,27 @@ object ElementCodec {
                 .put("border", e.borderWidth.toDouble()).put("borderColor", e.borderArgb).put("outer", e.outerBorderWidth.toDouble())
                 .put("fill", e.fillArgb ?: JSONObject.NULL).put("fontSize", e.fontSize.toDouble()).put("color", e.textArgb)
                 .put("font", e.font)
+                .apply {
+                    if (e.rowIds.size == e.rows) put("rowIds", JSONArray(e.rowIds))
+                    if (e.colIds.size == e.cols) put("colIds", JSONArray(e.colIds))
+                }
             is PdfPageElement -> o.put("type", "pdfPage").put("asset", e.asset).put("page", e.pageIndex)
             is io.github.parthkinkar.openink.model.TaskMarkElement -> o.put("type", "taskMark").put("task", e.taskId).put("mark", e.markSize.toDouble())
-            is io.github.parthkinkar.openink.model.LinkMarkElement -> o.put("type", LINK_MARK).put("target", e.targetNotebookId).put("targetPage", e.targetPageId).put("mark", e.markSize.toDouble()).apply { e.targetY?.let { put("targetY", it.toDouble()) } }
+            is io.github.parthkinkar.openink.model.LinkMarkElement -> o.put("type", LINK_MARK).put("target", e.targetNotebookId).put("targetPage", e.targetPageId).put("mark", e.markSize.toDouble()).apply {
+                e.targetY?.let { put("targetY", it.toDouble()) }
+                e.targetX?.let { put("targetX", it.toDouble()) }
+                e.targetZoom?.let { put("targetZoom", it.toDouble()) }
+                e.url?.let { put("url", it) }
+                if (e.members.isNotEmpty()) put("members", JSONArray(e.members))
+            }
         }
         return o
+    }
+
+    /** [count] different names, or none if that's not what [a] holds. */
+    private fun names(a: JSONArray?, count: Int): List<String> {
+        if (a == null || a.length() != count) return emptyList()
+        return List(count) { a.optString(it) }.takeIf { it.distinct().size == count && "" !in it }.orEmpty()
     }
 
     private fun passage(o: JSONObject): PassageLink? {
@@ -135,6 +155,8 @@ object ElementCodec {
                 strokeWidth = o.optDouble("strokeWidth", 1.5).toFloat(),
                 fillArgb = if (o.isNull("fill")) null else o.optInt("fill"),
                 lineStyle = o.optString("lineStyle", "SOLID"),
+                points = o.optJSONArray("points")?.let { a -> (0 until a.length()).map { a.optDouble(it, 0.0).toFloat() } }.orEmpty(),
+                mirrored = o.optBoolean("mirrored"),
             )
             "sticky" -> StickyElement(
                 id, cx, cy, w, h, rot, o.optString("text"), o.optDouble("fontSize", 16.0).toFloat(),
@@ -169,11 +191,16 @@ object ElementCodec {
                     fillArgb = if (o.isNull("fill")) null else o.optInt("fill"),
                     fontSize = o.optDouble("fontSize", 12.0).toFloat(), textArgb = o.optInt("color", 0xFF1B1B1F.toInt()),
                     font = o.optString("font", "SANS"),
+                    rowIds = names(o.optJSONArray("rowIds"), rows.size), colIds = names(o.optJSONArray("colIds"), cols.size),
                 )
             }
             "pdfPage" -> PdfPageElement(id, cx, cy, w, h, rot, o.getString("asset"), o.optInt("page"))
             "taskMark" -> io.github.parthkinkar.openink.model.TaskMarkElement(id, cx, cy, w, h, rot, o.getString("task"), o.optDouble("mark", 14.0).toFloat())
-            LINK_MARK -> io.github.parthkinkar.openink.model.LinkMarkElement(id, cx, cy, w, h, rot, o.getString("target"), if (o.isNull("targetPage")) null else o.getString("targetPage"), o.optDouble("mark", 14.0).toFloat(), if (o.has("targetY")) o.getDouble("targetY").toFloat() else null)
+            LINK_MARK -> io.github.parthkinkar.openink.model.LinkMarkElement(id, cx, cy, w, h, rot, o.getString("target"), if (o.isNull("targetPage")) null else o.getString("targetPage"), o.optDouble("mark", 14.0).toFloat(), if (o.has("targetY")) o.getDouble("targetY").toFloat() else null,
+                url = o.optString("url").ifEmpty { null }, targetX = if (o.has("targetX")) o.getDouble("targetX").toFloat() else null,
+                targetZoom = if (o.has("targetZoom")) o.getDouble("targetZoom").toFloat() else null,
+                members = o.optJSONArray("members")?.let { a -> List(a.length()) { a.optString(it) }.filter(String::isNotEmpty) }.orEmpty(),
+            )
             else -> null
         }
     }

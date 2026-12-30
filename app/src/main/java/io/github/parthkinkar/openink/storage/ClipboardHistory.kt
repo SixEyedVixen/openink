@@ -110,27 +110,27 @@ class ClipboardHistory(private val root: File) {
         writeAtomically(index) { it.write(JSONObject().put("entries", a).toString().toByteArray()) }
     }
 
-    /** A small transparent picture of the copy, longest side [THUMB_PX]. */
-    private fun render(strokes: List<Stroke>, elements: List<Element>, assets: File, width: Float, height: Float): Bitmap {
-        val pad = 6f
-        val w = width + 2 * pad
-        val h = height + 2 * pad
-        val s = (THUMB_PX / maxOf(w, h, 1f)).coerceAtMost(3f)
-        val bitmap = Bitmap.createBitmap((w * s).roundToInt().coerceAtLeast(1), (h * s).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val m = Matrix().apply { setTranslate(pad, pad); postScale(s, s) }
-        canvas.setMatrix(m)
-        val pictures = AssetCache(assets).blocking
-        for (e in elements) if (e !is TapeElement) ElementPainter.draw(canvas, e, pictures)
-        val renderer = Brushes.createOffscreenRenderer()
-        io.github.parthkinkar.openink.canvas.InkOrder.draw(canvas, strokes, dark = false) { renderer.draw(canvas, it, m) }
-        for (e in elements) if (e is TapeElement) ElementPainter.draw(canvas, e, pictures)
-        return bitmap
-    }
-
     companion object {
         const val MAX = 20
         private const val THUMB_PX = 320f
+
+        /** A small transparent picture of the copy, longest side [THUMB_PX]. */
+        internal fun render(strokes: List<Stroke>, elements: List<Element>, assets: File, width: Float, height: Float): Bitmap {
+            val pad = 6f
+            val w = width + 2 * pad
+            val h = height + 2 * pad
+            val s = (THUMB_PX / maxOf(w, h, 1f)).coerceAtMost(3f)
+            val bitmap = Bitmap.createBitmap((w * s).roundToInt().coerceAtLeast(1), (h * s).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            val m = Matrix().apply { setTranslate(pad, pad); postScale(s, s) }
+            canvas.setMatrix(m)
+            val pictures = AssetCache(assets).blocking
+            for (e in elements) if (e !is TapeElement) ElementPainter.draw(canvas, e, pictures)
+            val renderer = Brushes.createOffscreenRenderer()
+            io.github.parthkinkar.openink.canvas.InkOrder.draw(canvas, strokes, dark = false) { renderer.draw(canvas, it, m) }
+            for (e in elements) if (e is TapeElement) ElementPainter.draw(canvas, e, pictures)
+            return bitmap
+        }
 
         fun loadThumb(file: File): Bitmap? = runCatching { BitmapFactory.decodeFile(file.path) }.getOrNull()
 

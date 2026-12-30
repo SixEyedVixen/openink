@@ -564,12 +564,10 @@ class PagedCanvasView(context: Context) : InkSurfaceView(context) {
         val source = pages.getOrNull(index) ?: return
         clearSelection()
         // New stroke and object instances: strokes are matched by identity (selection, undo).
-        val copy = PageState(
-            source.page.copy(id = newId(), bookmarked = false, bookmarkName = "", bookmarkedAt = 0),
-            source.strokes.map { InkMarks.carry(it, Stroke(it.brush, it.inputs)) }.toMutableList(),
-            mutableListOf(),
-        )
-        source.elements.mapTo(copy.elements) { PassageLinks.moved(it.withNewId(), source.page.id, copy.page.id) }
+        val copy = PageState(source.page.copy(id = newId(), bookmarked = false, bookmarkName = "", bookmarkedAt = 0), mutableListOf(), mutableListOf())
+        val ids = newIds(source.elements)
+        source.elements.mapTo(copy.elements) { e -> PassageLinks.moved(e.renewed(ids), source.page.id, copy.page.id) }
+        source.strokes.mapTo(copy.strokes) { s -> InkMarks.copyOf(s).also { adopt(it, ids, null) } }
         addPage(index + 1, copy)
     }
 

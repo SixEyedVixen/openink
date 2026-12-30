@@ -1,6 +1,8 @@
 package io.github.parthkinkar.openink.canvas
 
 import io.github.parthkinkar.openink.model.TapeElement
+import io.github.parthkinkar.openink.model.TargetFilter
+import io.github.parthkinkar.openink.model.TargetType
 import io.github.parthkinkar.openink.model.TapeStyle
 import io.github.parthkinkar.openink.audio.InkPlayback
 import io.github.parthkinkar.openink.audio.InkMark
@@ -51,6 +53,7 @@ import io.github.parthkinkar.openink.model.PassageLink
 import io.github.parthkinkar.openink.model.StickyElement
 import io.github.parthkinkar.openink.model.TableElement
 import io.github.parthkinkar.openink.model.assetFiles
+import io.github.parthkinkar.openink.model.leadingTo
 import io.github.parthkinkar.openink.model.newId
 import io.github.parthkinkar.openink.model.Paper
 import java.util.Collections
@@ -97,7 +100,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     )
 
     /** Strokes and objects removed from / added to one region by one action. */
-    protected class RegionChange(
+    protected data class RegionChange(
         val key: String,
         val removed: List<Stroke>,
         val added: List<Stroke>,
@@ -113,7 +116,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     /** Draws a region's objects (skipping ones being dragged). Canvas in region coordinates. */
     protected fun drawElements(canvas: Canvas, elements: List<Element>, night: Boolean, regionToScreen: Matrix) {
         val transform = if (contentSlide == 0f) regionToScreen else Matrix(regionToScreen).apply { postTranslate(0f, -contentSlide) }
-        NightMode.drawElements(canvas, elements.filter { it !is TapeElement && !isHidden(it) && it.id != editingElementId && it.id != tablePreview?.id }.map(::stickyDragPreview).map(::numbered), night, nightInvertsPictures) { e ->
+        NightMode.drawElements(canvas, elements.filter { it !is TapeElement && !isHidden(it) && it.id != editingElementId && it.id != tablePreview?.id && !(mode == Mode.SHAPE && it.id == growing?.id) }.map(::stickyDragPreview).map(::numbered), night, nightInvertsPictures) { e ->
             if (e is StickyElement) drawSticky(canvas, e, transform)
             else ElementPainter.draw(canvas, e, assets, erasingWords[e.id]?.second.orEmpty())
         }
@@ -224,6 +227,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         set(value) {
             if (value != field && stickyStrokeTargets.isNotEmpty()) landInk()
             field = value
+            if (value != Tool.SHAPE) stopGrowing()
             if (value != Tool.LASER) laserLayer.clear()
             if (value != Tool.TABLE && tableKey != null) clearTableSelection()
         }
@@ -235,6 +239,11 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     var eraserSize: EraserSize = EraserSize.MEDIUM
     /** The partial eraser gets bigger while it moves fast ([EraserGrowth]). */
     var eraserGrows: Boolean = false
+    /** What the eraser may take, and what the lasso picks up. */
+    var eraserFilter = TargetFilter.ERASER_DEFAULT
+    var lassoFilter = TargetFilter.LASSO_DEFAULT
+    /** The lasso went around things its filter leaves out, and around nothing else. */
+    var onLassoFiltered: () -> Unit = {}
     /** The editor sets it a moment after the page appears; until then the pen neither draws nor shows a dot. */
     lateinit var brush: Brush
     var stylusOnly: Boolean = false
@@ -817,6 +826,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             val region = region(key, create = true) ?: continue
             // A pen scribble over writing erases it and isn't kept itself.
             if (scribbleStrokes.remove(id) && eraseUnderScribble(region, stroke)) continue
+            InkMarks.setCell(stroke, tableCellFor(stroke, region))
             region.strokes += stroke
             record(listOf(RegionChange(key, removed = emptyList(), added = listOf(stroke))))
             markModified(key)
@@ -1398,6 +1408,162 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     private var tableCells: CellRange? = null
     /** The table being moved or resized (drawn instead of the saved one until the finger lifts). */
     private var tablePreview: TableElement? = null
+        set(value) {
+            if (value == null) liftedInk = emptyList()
+            else if (field == null) liftedInk = tableKey?.let { cellInk(it, setOf(value.id)) }.orEmpty()
+            liftedStrokes.clear()
+            liftedInk.mapTo(liftedStrokes) { it.stroke }
+            field = value
+        }
+
+    // ---- Handwriting in table cells (CellInk) ---
+
+    private class CellStroke(val region: RegionAccess, val stroke: Stroke, val anchor: CellAnchor)
+
+    /** Ink of the table being moved or resized: drawn with it, not with the page. */
+    private var liftedInk: List<CellStroke> = emptyList()
+    private val liftedStrokes: MutableSet<Stroke> = Collections.newSetFromMap(IdentityHashMap())
+
+    /** The ink that belongs to cells of [tables] in region [key]. On the canvas a stroke can lie in another tile than its table. */
+    private fun cellInk(key: String, tables: Set<String>): List<CellStroke> {
+        if (tables.isEmpty()) return emptyList()
+        val keys = if (regionWidth(key) != null) listOf(key) else allRegionKeys()
+        return keys.mapNotNull { region(it, create = false) }.flatMap { r ->
+            r.strokes.mapNotNull { s -> InkMarks.cellOf(s)?.takeIf { it.tableId in tables }?.let { CellStroke(r, s, it) } }
+        }
+    }
+
+    /** The cell [stroke] (in the coordinates of [home], on the page or not yet) was written in, or null. [near] = any cell under its middle will do. */
+    private fun tableCellFor(stroke: Stroke, home: RegionAccess, near: Boolean = false): CellAnchor? {
+        val b = stroke.shape.computeBoundingBox() ?: return null
+        val regions = if (regionWidth(home.key) != null) listOf(home)
+            else regionsIn(b.xMin + home.originX, b.yMin + home.originY, b.xMax + home.originX, b.yMax + home.originY)
+        if (regions.none { r -> r.elements.any { it is TableElement } }) return null
+        val inputs = stroke.inputs
+        val step = maxOf(1, inputs.size / 48)
+        val point = StrokeInput()
+        for (region in regions) {
+            val dx = home.originX - region.originX
+            val dy = home.originY - region.originY
+            val n = (inputs.size + step - 1) / step
+            val xs = FloatArray(n)
+            val ys = FloatArray(n)
+            for (i in 0 until n) { inputs.populate(i * step, point); xs[i] = point.x + dx; ys[i] = point.y + dy }
+            for (t in region.elements.asReversed()) {
+                if (t !is TableElement) continue
+                val cell = CellInk.cellFor(t, xs, ys)
+                    ?: (if (near) CellInk.toTable(t, (b.xMin + b.xMax) / 2 + dx, (b.yMin + b.yMax) / 2 + dy).let { (x, y) -> Tables.cellAt(t, x, y) } else null)
+                    ?: continue
+                val fresh = CellInk.anchor(t, cell.first, cell.second)
+                return cellInk(region.key, setOf(t.id)).firstOrNull { it.anchor.row == fresh.row && it.anchor.column == fresh.column }?.anchor ?: fresh
+            }
+        }
+        return null
+    }
+
+    /** Ink of a cell that was moved or pasted without its table belongs to the cell it's in now, if any. */
+    private fun settle(stroke: Stroke, region: RegionAccess) {
+        val was = InkMarks.cellOf(stroke) ?: return
+        val now = tableCellFor(stroke, region)
+        if (now == null || now.tableId != was.tableId || now.row != was.row || now.column != was.column) InkMarks.setCell(stroke, now)
+    }
+
+    private fun matrixOf(move: InkMove) = Matrix().apply {
+        setScale(move.scale, move.scale)
+        postRotate(move.degrees)
+        postTranslate(move.dx, move.dy)
+    }
+
+    /** A table changed from [old] to [new] (null = deleted): its cells' ink goes along, as part of [changes]. */
+    private fun followTable(key: String, old: TableElement, new: TableElement?, changes: ChangeSet) {
+        if (new != null && CellInk.sameLayout(old, new)) return
+        val table = region(key, create = false) ?: return
+        for (ink in cellInk(key, setOf(old.id))) {
+            val i = ink.region.strokes.indexOf(ink.stroke)
+            if (new == null || CellInk.gone(old, new, ink.anchor)) {
+                ink.region.strokes.removeAt(i)
+                changes.remove(ink.region.key, ink.stroke)
+                continue
+            }
+            val move = CellInk.move(old, new, ink.anchor)
+            if (move.isNone) continue
+            val dx = ink.region.originX - table.originX
+            val dy = ink.region.originY - table.originY
+            val moved = SelectionMath.transformed(ink.stroke, dx, dy, matrixOf(move), move.scale, dx, dy) ?: continue
+            ink.region.strokes[i] = moved
+            changes.remove(ink.region.key, ink.stroke)
+            changes.add(ink.region.key, moved)
+        }
+    }
+
+    /** Ink of selected tables that isn't selected itself (filtered out, or outside the loop): it goes where its table goes. */
+    private fun ridersOf(items: List<Selected>): List<Selected> {
+        val tables = items.filter { it.element is TableElement }
+        if (tables.isEmpty()) return emptyList()
+        val picked: MutableSet<Stroke> = Collections.newSetFromMap(IdentityHashMap())
+        items.forEach { item -> item.stroke?.let { picked += it } }
+        return tables.flatMap { cellInk(it.key, setOf(it.element!!.id)) }.filter { it.stroke !in picked }.map { Selected(it.region.key, stroke = it.stroke) }
+    }
+
+    /** What [copy] (duplicated, pasted or sent ink) belongs to: the copy of its link and table, or the cell it landed in. [ids] = old → new object ids. */
+    protected fun adopt(copy: Stroke, ids: Map<String, String>, region: RegionAccess?) {
+        InkMarks.linkOf(copy)?.let { InkMarks.setLink(copy, ids[it]) }
+        val cell = InkMarks.cellOf(copy) ?: return
+        val table = ids[cell.tableId]
+        if (table != null) InkMarks.setCell(copy, cell.copy(tableId = table)) else if (region != null) settle(copy, region) else InkMarks.setCell(copy, null)
+    }
+
+    /** Some selected ink moves with a table. */
+    fun selectionInCells() = selection.any { item -> item.stroke?.let(InkMarks::cellOf) != null }
+
+    /** Some selected ink lies on a table but doesn't belong to it. */
+    fun selectionOnTable() = selection.any { item ->
+        val s = item.stroke ?: return@any false
+        InkMarks.cellOf(s) == null && region(item.key, create = false)?.let { tableCellFor(s, it, near = true) } != null
+    }
+
+    /** The selected ink stays where it is when its table moves. One undo step. */
+    fun detachSelectionFromTables() = changeCells { _, _ -> null }
+
+    /** The selected ink belongs to the table cells it lies in, and moves with them. One undo step. */
+    fun attachSelectionToCells() = changeCells { s, region -> InkMarks.cellOf(s) ?: tableCellFor(s, region, near = true) }
+
+    private fun changeCells(cellOf: (Stroke, RegionAccess) -> CellAnchor?) {
+        val changes = ChangeSet()
+        val result = selection.map { item ->
+            val s = item.stroke ?: return@map item
+            val region = region(item.key, create = false) ?: return@map item
+            val cell = cellOf(s, region)
+            val i = region.strokes.indexOf(s)
+            if (i < 0 || cell == InkMarks.cellOf(s)) return@map item
+            val copy = InkMarks.copyOf(s).also { InkMarks.setCell(it, cell) }
+            region.strokes[i] = copy
+            changes.remove(item.key, s)
+            changes.add(item.key, copy)
+            Selected(item.key, stroke = copy)
+        }
+        changes.commit()
+        setSelection(result)
+    }
+
+    /** The lifted ink where the table being dragged takes it. */
+    private fun drawLiftedInk(canvas: Canvas, key: String, saved: TableElement, now: TableElement) {
+        if (liftedInk.isEmpty()) return
+        val table = region(key, create = false) ?: return
+        val night = showsNight(now.cx + table.originX, now.cy + table.originY)
+        InkOrder.draw(canvas, liftedInk.map { it.stroke }, looksDark(now.cx + table.originX, now.cy + table.originY)) { stroke ->
+            val ink = liftedInk.first { it.stroke === stroke }
+            if (CellInk.gone(saved, now, ink.anchor)) return@draw
+            val m = matrixOf(CellInk.move(saved, now, ink.anchor))
+            m.preTranslate(ink.region.originX - table.originX, ink.region.originY - table.originY)
+            m.postTranslate(table.originX, table.originY)
+            m.postConcat(docToScreen)
+            val save = canvas.save()
+            canvas.concat(m)
+            renderer.draw(canvas, if (night) NightMode.ink(stroke) else stroke, m)
+            canvas.restoreToCount(save)
+        }
+    }
 
     /** The table selection or its cells changed (or went away). */
     var onTableSelectionChanged: () -> Unit = {}
@@ -1408,7 +1574,10 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     /** The round + at the table's corner was tapped. */
     var onTablePlus: () -> Unit = {}
 
-    private enum class TableAction { NONE, CREATE, TAP, CELLS, MOVE, RESIZE }
+    private enum class TableAction { NONE, CREATE, TAP, CELLS, MOVE, RESIZE, COLUMN, ROW }
+    /** The column or row whose far edge is being dragged, and the cells its strip picks when it's only tapped. */
+    private var tableEdge = 0
+    private var tableStripCells: CellRange? = null
     private var tableAction = TableAction.NONE
     private var tableDownX = 0f
     private var tableDownY = 0f
@@ -1575,11 +1744,21 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             if (ly in (-h2 - strip - 6 * u)..(-h2) && lx in -w2..w2) {
                 // The strip above a column picks the column.
                 val c = Tables.cellAt(t, lx, -h2 + 0.01f)?.second ?: return
+                if (grabEdge(Tables.colEdges(t), lx, u)) {
+                    tableAction = TableAction.COLUMN; tableStartElement = t
+                    tableStripCells = CellRange(0, c, t.rows - 1, c)
+                    return
+                }
                 tableCells = CellRange(0, c, t.rows - 1, c)
                 onTableSelectionChanged(); redraw(); return
             }
             if (lx in (-w2 - strip - 6 * u)..(-w2) && ly in -h2..h2) {
                 val r = Tables.cellAt(t, -w2 + 0.01f, ly)?.first ?: return
+                if (grabEdge(Tables.rowEdges(t), ly, u)) {
+                    tableAction = TableAction.ROW; tableStartElement = t
+                    tableStripCells = CellRange(r, 0, r, t.cols - 1)
+                    return
+                }
                 tableCells = CellRange(r, 0, r, t.cols - 1)
                 onTableSelectionChanged(); redraw(); return
             }
@@ -1596,6 +1775,15 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         val hit = elementAt<TableElement>(toDocX(x), toDocY(y))
         if (hit != null) { selectTable(hit.first, hit.second.id); return }
         tableAction = TableAction.CREATE
+    }
+
+    /** Whether a touch at [at] on a strip is on the far edge of a column or row (then [tableEdge]). */
+    private fun grabEdge(edges: FloatArray, at: Float, dp: Float): Boolean {
+        val i = (1 until edges.size).minByOrNull { abs(edges[it] - at) } ?: return false
+        // Never more than a third of a narrow column: its middle still picks it.
+        if (abs(edges[i] - at) > minOf(9 * dp, (edges[i] - edges[i - 1]) / 3)) return false
+        tableEdge = i - 1
+        return true
     }
 
     /** A finger tap with the table tool: like the pen's tap, but fingers never draw a new table. */
@@ -1685,6 +1873,17 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                 tablePreview = resizedTable(t, x, y)
                 redraw()
             }
+            TableAction.COLUMN, TableAction.ROW -> {
+                val t = tableStartElement ?: return
+                if (tablePreview == null && hypot(x - tableDownX, y - tableDownY) <= slop) return
+                val a = Math.toRadians(t.rotation.toDouble())
+                val dx = (x - tableDownX) / scale
+                val dy = (y - tableDownY) / scale
+                tablePreview = if (tableAction == TableAction.COLUMN) {
+                    Tables.resizeColumn(t, tableEdge, t.colWidths[tableEdge] * t.width + (cos(a) * dx + sin(a) * dy).toFloat())
+                } else Tables.resizeRow(t, tableEdge, t.rowHeights[tableEdge] * t.height + (cos(a) * dy - sin(a) * dx).toFloat())
+                redraw()
+            }
             TableAction.NONE -> Unit
         }
     }
@@ -1744,8 +1943,12 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                 onTableSelectionChanged()
                 onTableCellTap(key, t, r, c)
             }
-            TableAction.MOVE, TableAction.RESIZE -> {
+            TableAction.MOVE, TableAction.RESIZE, TableAction.COLUMN, TableAction.ROW -> {
                 val (key, t) = selectedTable() ?: return
+                if (preview == null && (action == TableAction.COLUMN || action == TableAction.ROW)) {
+                    tableCells = tableStripCells // only a tap: picks the column or row
+                    onTableSelectionChanged()
+                }
                 if (preview != null && preview != t) {
                     replaceObject(key, t, preview)
                     onTableSelectionChanged()
@@ -1769,11 +1972,15 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         val (key, saved) = selectedTable() ?: return
         val t = tablePreview ?: saved
         val m = tableMatrix(key, t) ?: return
+        if (tablePreview != null) {
+            canvas.save()
+            canvas.concat(m)
+            NightMode.drawElements(canvas, listOf(t.placed(0f, 0f, t.width, t.height, 0f)), showsNight(t.cx, t.cy), nightInvertsPictures) { ElementPainter.draw(canvas, it, assets) }
+            canvas.restore()
+            drawLiftedInk(canvas, key, saved, t)
+        }
         canvas.save()
         canvas.concat(m)
-        if (tablePreview != null) {
-            NightMode.drawElements(canvas, listOf(t.placed(0f, 0f, t.width, t.height, 0f)), showsNight(t.cx, t.cy), nightInvertsPictures) { ElementPainter.draw(canvas, it, assets) }
-        }
         val u = density / scale
         val w2 = t.width / 2
         val h2 = t.height / 2
@@ -1781,6 +1988,10 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         tableFill.color = 0xFF2F9BFF.toInt()
         canvas.drawRect(-w2, -h2 - strip, w2, -h2, tableFill)
         canvas.drawRect(-w2 - strip, -h2, -w2, h2, tableFill)
+        // Grips: dragging one makes its column or row larger or smaller.
+        tableHandle.style = Paint.Style.STROKE; tableHandle.strokeWidth = 2.5f * u; tableHandle.color = 0xFFFFFFFF.toInt()
+        for (x in Tables.colEdges(t).drop(1)) canvas.drawLine(x - 2 * u, -h2 - strip + 2 * u, x - 2 * u, -h2 - 2 * u, tableHandle)
+        for (y in Tables.rowEdges(t).drop(1)) canvas.drawLine(-w2 - strip + 2 * u, y - 2 * u, -w2 - 2 * u, y - 2 * u, tableHandle)
         tableFrame.strokeWidth = 2 * u
         canvas.drawRect(-w2, -h2, w2, h2, tableFrame)
         tableCells?.let { range ->
@@ -2139,6 +2350,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             else region(l.key, create = true)?.let { region ->
                 InkMarks.set(stroke, l.mark)
                 if (InkOrder.isHighlighter(stroke)) InkMarks.setDate(stroke, System.currentTimeMillis())
+                InkMarks.setCell(stroke, tableCellFor(stroke, region))
                 region.strokes += stroke
                 record(listOf(RegionChange(l.key, removed = emptyList(), added = listOf(stroke))))
                 markModified(l.key)
@@ -2218,6 +2430,9 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         val page = regionWidth(home.key)?.let { w -> RectF(home.originX, home.originY, home.originX + w, home.originY + (regionHeight(home.key) ?: 0f)) }
         val keys = if (page != null) listOf(home.key) else allRegionKeys()
         val moving = ArrayList<SpaceItem>()
+        // Ink in a table's cells stays or goes with the table.
+        val tables = HashMap<String, RectF>()
+        for (key in keys) region(key, create = false)?.let { r -> for (e in r.elements) if (e is TableElement) tables[e.id] = ElementGeometry.bounds(e, r.originX, r.originY, RectF()) }
         var above = page?.top ?: Float.NEGATIVE_INFINITY
         for (key in keys) {
             val region = region(key, create = false) ?: continue
@@ -2226,7 +2441,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             }
             for (s in region.strokes) {
                 val box = RectF()
-                if (SelectionMath.bounds(s, region.originX, region.originY, box)) sort(s, null, box)
+                if (SelectionMath.bounds(s, region.originX, region.originY, box)) sort(s, null, InkMarks.cellOf(s)?.let { tables[it.tableId] } ?: box)
             }
             for (e in region.elements) sort(null, e, ElementGeometry.bounds(e, region.originX, region.originY, RectF()))
         }
@@ -2400,8 +2615,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     private val eraseAdded = mutableMapOf<String, MutableList<Stroke>>()
     private val eraseRemovedElements = mutableMapOf<String, MutableList<Element>>()
     private val eraseAddedElements = mutableMapOf<String, MutableList<Element>>()
-    /** Where notes losing ink in the current swipe lie among their region's objects: key → id → index. */
-    private val eraseNotesAt = mutableMapOf<String, MutableMap<String, Int>>()
+    /** Where each region's objects lay when the current swipe first changed one. */
+    private val eraseOrder = EraseOrder()
     /** Text boxes losing words in the current swipe: element id → (region key, word ranges). */
     private val erasingWords = mutableMapOf<String, Pair<String, MutableSet<IntRange>>>()
 
@@ -2428,7 +2643,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         eraseAdded.clear()
         eraseRemovedElements.clear()
         eraseAddedElements.clear()
-        eraseNotesAt.clear()
+        eraseOrder.clear()
         val x = event.getX(index)
         val y = event.getY(index)
         eraseLastX = toDocX(x)
@@ -2467,12 +2682,13 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         val regions = regionsIn(minOf(ax, bx) - r, minOf(ay, by) - r, maxOf(ax, bx) + r, maxOf(ay, by) + r)
         // Check every region first. A hit in the next tile also protects this tile.
         val wasTapeOnly = tapeErase.tapeOnly
+        var covered = false // a tape the filter leaves alone: what it hides stays too
         for (region in regions) {
             val x = region.originX
             val y = region.originY
             for (e in region.elements) {
                 if (e is TapeElement && !isHidden(e) && ObjectEraser.touches(e, ax - x, ay - y, bx - x, by - y, r)) {
-                    tapeErase.hit(region.key, e)
+                    if (TargetType.TAPE in eraserFilter) tapeErase.hit(region.key, e) else covered = true
                 }
             }
         }
@@ -2483,11 +2699,13 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                 eraseAdded.clear()
                 eraseRemovedElements.clear()
                 eraseAddedElements.clear()
-                eraseNotesAt.clear()
+                eraseOrder.clear()
                 erasingWords.clear()
             }
             return
         }
+        if (covered) return
+        val filter = eraserFilter
         for (region in regions) {
             // Eraser path in the region's own coordinates.
             val lax = ax - region.originX
@@ -2497,7 +2715,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             var changed = false
             when (eraserMode) {
                 EraserMode.STROKE -> {
-                    for (stroke in Eraser.strokesTouched(region.strokes, lax, lay, lbx, lby, r)) {
+                    val ink = if (filter.allInk) region.strokes else region.strokes.filter { filter.allowsInk(InkOrder.isHighlighter(it)) }
+                    for (stroke in Eraser.strokesTouched(ink, lax, lay, lbx, lby, r)) {
                         tapeErase.snapshot("ink:" + region.key, region.strokes)
                         region.strokes.remove(stroke)
                         trackErased(region.key, stroke)
@@ -2508,6 +2727,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                     val iterator = region.strokes.listIterator()
                     while (iterator.hasNext()) {
                         val stroke = iterator.next()
+                        if (!filter.allInk && !filter.allowsInk(InkOrder.isHighlighter(stroke))) continue
                         val pieces = Eraser.cut(stroke, lax, lay, lbx, lby, r) ?: continue
                         tapeErase.snapshot("ink:" + region.key, region.strokes)
                         iterator.remove()
@@ -2522,12 +2742,14 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             }
             if (eraseNoteInk(region, lax, lay, lbx, lby, r)) changed = true
             // Objects: text loses the touched words (either mode). Shapes go whole with the
-            // whole-stroke eraser; the partial eraser turns them into ink and cuts that. Link badges go whole.
-            val hitElements = region.elements.filter { (it is TextElement || it is ShapeElement || it is io.github.parthkinkar.openink.model.LinkMarkElement) && !isHidden(it) && it.id != editingElementId && ObjectEraser.touches(it, lax, lay, lbx, lby, r) }
+            // whole-stroke eraser; the partial eraser turns them into ink and cuts that. Everything else
+            // goes whole: link badges, and (off unless asked for) pictures, tables and sticky notes.
+            val hitElements = region.elements.filter { it !is TapeElement && filter.erases(it) && !isHidden(it) && it.id != editingElementId && ObjectEraser.touches(it, lax, lay, lbx, lby, r) }
             for (e in hitElements) {
                 val index = region.elements.indexOf(e)
                 if (index < 0) continue
                 tapeErase.snapshot("objects:" + region.key, region.elements)
+                eraseOrder.note(region.key, region.elements)
                 when {
                     e is TextElement -> {
                         // Touched words vanish now but leave a gap; the text closes up when the
@@ -2552,6 +2774,13 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                     else -> {
                         region.elements.removeAt(index)
                         trackElementChange(region.key, e, null)
+                        // A table takes the handwriting in its cells along.
+                        if (e is TableElement) for (ink in cellInk(region.key, setOf(e.id))) {
+                            tapeErase.snapshot("ink:" + ink.region.key, ink.region.strokes)
+                            ink.region.strokes.remove(ink.stroke)
+                            trackErased(ink.region.key, ink.stroke)
+                            if (ink.region.key != region.key) markModified(ink.region.key)
+                        }
                     }
                 }
                 changed = true
@@ -2566,13 +2795,13 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         for (i in region.elements.indices) {
             val e = region.elements[i] as? StickyElement ?: continue
             if (e.folded || e.ink.isEmpty() || isHidden(e) || e.id == editingElementId) continue
-            val hit = StickyInkGeometry.touched(e, ax, ay, bx, by, r)
+            val hit = StickyInkGeometry.touched(e, ax, ay, bx, by, r).filter { eraserFilter.allowsInk(InkOrder.isHighlighter(it)) }
             if (hit.isEmpty()) continue
             tapeErase.snapshot("objects:" + region.key, region.elements)
+            eraseOrder.note(region.key, region.elements)
             val left = e.copy(ink = e.ink.filterNot { it in hit })
             region.elements[i] = left
             trackElementChange(region.key, e, left)
-            eraseNotesAt.getOrPut(region.key) { mutableMapOf() }.putIfAbsent(e.id, i)
             changed = true
         }
         return changed
@@ -2598,6 +2827,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     private fun endErase(cancelled: Boolean) {
         for ((key, tape) in tapeErase.finish(cancelled)) {
             val region = region(key, create = false) ?: continue
+            eraseOrder.note(key, region.elements)
             if (region.elements.remove(tape)) {
                 forgetTapeReveal(tape.id)
                 trackElementChange(key, tape, null)
@@ -2613,16 +2843,18 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             val e = region.elements.getOrNull(index) as? TextElement ?: continue
             if (words.isEmpty()) continue
             val left = ObjectErasing.removeWords(e, words)
+            eraseOrder.note(key, region.elements)
             if (left == null) region.elements.removeAt(index) else region.elements[index] = left
             trackElementChange(key, e, left)
             markModified(key)
         }
         erasingWords.clear()
         val changes = (eraseRemoved.keys + eraseAdded.keys + eraseRemovedElements.keys + eraseAddedElements.keys).map { key ->
+            val gone = eraseOrder.sorted(key, eraseRemovedElements[key].orEmpty())
+            val (left, leftAt) = EraseOrder.after(region(key, create = false)?.elements.orEmpty(), eraseAddedElements[key].orEmpty())
             RegionChange(
                 key, eraseRemoved[key].orEmpty().toList(), eraseAdded[key].orEmpty().toList(),
-                eraseRemovedElements[key].orEmpty().toList(), eraseAddedElements[key].orEmpty().toList(),
-                eraseNotesAt[key].orEmpty().toMap(), eraseNotesAt[key].orEmpty().toMap(),
+                gone, left, eraseOrder.positions(key, gone), leftAt,
             )
         }.filter { it.removed.isNotEmpty() || it.added.isNotEmpty() || it.removedElements.isNotEmpty() || it.addedElements.isNotEmpty() }
         if (changes.isNotEmpty()) record(changes) // one eraser swipe = one undo step, even across pages
@@ -2630,7 +2862,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         eraseAdded.clear()
         eraseRemovedElements.clear()
         eraseAddedElements.clear()
-        eraseNotesAt.clear()
+        eraseOrder.clear()
         eraserCursorX = Float.NaN
         redraw()
     }
@@ -2880,6 +3112,19 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     private val hidden: MutableSet<Stroke> = Collections.newSetFromMap(IdentityHashMap())
     /** Same for objects, by id. */
     private val hiddenElements = mutableSetOf<String>()
+    /** Cell ink that moves along with a selected table while it's dragged ([ridersOf]). */
+    private var riders: List<Selected> = emptyList()
+
+    /** Lifts the selection (and what goes along with it) off the page, to be drawn with the live transform. */
+    private fun liftSelection() {
+        hidden.clear()
+        hiddenElements.clear()
+        riders = ridersOf(selection)
+        for (item in selection + riders) {
+            item.stroke?.let { hidden += it }
+            item.element?.let { hiddenElements += it.id }
+        }
+    }
     /** Transform being dragged right now (document → document); applied for real on release. */
     private val live = Matrix()
     private var liveSizeScale = 1f
@@ -2900,7 +3145,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     private var gestureMoved = false
 
     /** Subclasses skip these while drawing; the selection overlay draws them instead. */
-    protected fun isHidden(stroke: Stroke) = hidden.isNotEmpty() && stroke in hidden
+    protected fun isHidden(stroke: Stroke) = hidden.isNotEmpty() && stroke in hidden || liftedInk.isNotEmpty() && stroke in liftedStrokes
     protected fun isHidden(element: Element) = hiddenElements.isNotEmpty() && element.id in hiddenElements
 
     fun hasSelection() = selection.isNotEmpty()
@@ -3078,12 +3323,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             Handle.MOVE -> Unit
         }
         startDistance = hypot(gestureStartX - anchorX, gestureStartY - anchorY).coerceAtLeast(0.01f)
-        hidden.clear()
-        hiddenElements.clear()
-        selection.forEach { item ->
-            item.stroke?.let { hidden += it }
-            item.element?.let { hiddenElements += it.id }
-        }
+        liftSelection()
         redraw()
         onSelectionChanged()
     }
@@ -3136,12 +3376,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         liveAngle = 0f
         anchorX = selectionBounds.centerX()
         anchorY = selectionBounds.centerY()
-        hidden.clear()
-        hiddenElements.clear()
-        selection.forEach { item ->
-            item.stroke?.let { hidden += it }
-            item.element?.let { hiddenElements += it.id }
-        }
+        liftSelection()
         redraw()
     }
 
@@ -3271,23 +3506,35 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         val copies = ArrayList<Selected>(selection.size)
         val r = RectF()
         val center = FloatArray(2)
-        for (item in selection) {
+        val also = ridersOf(selection)
+        val fresh = newIds((selection + also).mapNotNull { it.element })
+        val ids = HashMap<String, String>()
+        val homes = HashMap<String, RegionAccess>() // where each copied object went
+        // Objects first: ink in table cells belongs to the copy of its table.
+        for (item in selection + also) {
             val from = region(item.key, create = false) ?: continue
+            val e = item.element ?: continue
             if (!itemBounds(item, r)) continue
             center[0] = r.centerX() + DUPLICATE_OFFSET_PT; center[1] = r.centerY() + DUPLICATE_OFFSET_PT
             val to = regionForNewStroke(center[0], center[1]) ?: from
-            item.stroke?.let { s ->
-                val copy = SelectionMath.transformed(s, from.originX, from.originY, shift, 1f, to.originX, to.originY) ?: return@let
-                to.strokes.add(copy)
-                changes.add(to.key, copy)
-                copies += Selected(to.key, stroke = copy)
-            }
-            item.element?.let { e ->
-                val copy = ElementGeometry.transformed(e, from.originX, from.originY, shift, to.originX, to.originY).withNewId()
-                to.elements.add(copy)
-                changes.addElement(to.key, copy)
-                copies += Selected(to.key, element = copy)
-            }
+            val copy = ElementGeometry.transformed(e, from.originX, from.originY, shift, to.originX, to.originY).renewed(fresh)
+            ids[e.id] = copy.id
+            homes[e.id] = to
+            to.elements.add(copy)
+            changes.addElement(to.key, copy)
+            copies += Selected(to.key, element = copy)
+        }
+        for ((index, item) in (selection + also).withIndex()) {
+            val from = region(item.key, create = false) ?: continue
+            val s = item.stroke ?: continue
+            if (!itemBounds(item, r)) continue
+            val to = InkMarks.cellOf(s)?.let { homes[it.tableId] }
+                ?: regionForNewStroke(r.centerX() + DUPLICATE_OFFSET_PT, r.centerY() + DUPLICATE_OFFSET_PT) ?: from
+            val copy = SelectionMath.transformed(s, from.originX, from.originY, shift, 1f, to.originX, to.originY) ?: continue
+            adopt(copy, ids, to)
+            to.strokes.add(copy)
+            changes.add(to.key, copy)
+            if (index < selection.size) copies += Selected(to.key, stroke = copy)
         }
         changes.commit()
         setSelection(copies)
@@ -3321,39 +3568,64 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     /** [applyTransform] with its own transform for each selected item (by index; null = it stays). */
     private fun applyTransforms(sizeScale: Float = 1f, transformOf: (Int) -> Matrix?) {
         val changes = ChangeSet()
-        val result = ArrayList<Selected>(selection.size)
+        val result = arrayOfNulls<Selected>(selection.size)
         val r = RectF()
         val center = FloatArray(2)
-        for ((index, item) in selection.withIndex()) {
-            val from = region(item.key, create = false) ?: continue
-            if (!itemBounds(item, r)) continue
-            val transform = transformOf(index)
-            if (transform == null) { result += item; continue }
+        fun target(transform: Matrix, from: RegionAccess): RegionAccess {
             center[0] = r.centerX(); center[1] = r.centerY()
             transform.mapPoints(center)
-            val to = regionForNewStroke(center[0], center[1]) ?: from
-            val stroke = item.stroke
-            val element = item.element
-            if (stroke != null) {
-                val moved = SelectionMath.transformed(
-                    stroke, from.originX, from.originY, transform, sizeScale, to.originX, to.originY,
-                ) ?: continue
-                from.strokes.remove(stroke)
-                to.strokes.add(moved)
-                changes.remove(from.key, stroke)
-                changes.add(to.key, moved)
-                result += Selected(to.key, stroke = moved)
-            } else if (element != null) {
-                val moved = ElementGeometry.transformed(element, from.originX, from.originY, transform, to.originX, to.originY)
-                from.elements.remove(element)
-                to.elements.add(moved)
-                changes.removeElement(from.key, element)
-                changes.addElement(to.key, moved)
-                result += Selected(to.key, element = moved)
+            return regionForNewStroke(center[0], center[1]) ?: from
+        }
+        /** A moved table: where its cells' ink goes with it. */
+        class Carried(val move: InkMove, val to: RegionAccess)
+        val tables = HashMap<String, Carried>()
+        val also = ridersOf(selection)
+        // Objects first: ink in table cells follows its table (also in a flip, which leaves a table readable).
+        for ((index, item) in selection.withIndex()) {
+            val from = region(item.key, create = false) ?: continue
+            val element = item.element ?: continue
+            if (!itemBounds(item, r)) continue
+            val transform = transformOf(index)
+            if (transform == null) { result[index] = item; continue }
+            val to = target(transform, from)
+            val moved = ElementGeometry.transformed(element, from.originX, from.originY, transform, to.originX, to.originY)
+            from.elements.remove(element)
+            to.elements.add(moved)
+            changes.removeElement(from.key, element)
+            changes.addElement(to.key, moved)
+            result[index] = Selected(to.key, element = moved)
+            if (element is TableElement && moved is TableElement) {
+                fun inDoc(t: TableElement, region: RegionAccess) = t.copy(cx = t.cx + region.originX, cy = t.cy + region.originY)
+                tables[element.id] = Carried(CellInk.follow(inDoc(element, from), inDoc(moved, to)), to)
             }
         }
+        for ((index, item) in (selection + also).withIndex()) {
+            val from = region(item.key, create = false) ?: continue
+            val stroke = item.stroke ?: continue
+            if (!itemBounds(item, r)) continue
+            val carried = InkMarks.cellOf(stroke)?.let { tables[it.tableId] }
+            val moved: Stroke
+            val to: RegionAccess
+            if (carried != null) {
+                to = carried.to
+                moved = SelectionMath.transformed(stroke, from.originX, from.originY, matrixOf(carried.move), carried.move.scale, to.originX, to.originY) ?: continue
+                InkMarks.setCell(moved, InkMarks.cellOf(stroke)?.scaled(carried.move.scale))
+            } else {
+                if (index >= selection.size) continue
+                val transform = transformOf(index)
+                if (transform == null) { result[index] = item; continue }
+                to = target(transform, from)
+                moved = SelectionMath.transformed(stroke, from.originX, from.originY, transform, sizeScale, to.originX, to.originY) ?: continue
+                settle(moved, to)
+            }
+            from.strokes.remove(stroke)
+            to.strokes.add(moved)
+            changes.remove(from.key, stroke)
+            changes.add(to.key, moved)
+            if (index < selection.size) result[index] = Selected(to.key, stroke = moved)
+        }
         changes.commit()
-        setSelection(result)
+        setSelection(result.filterNotNull())
     }
 
     /**
@@ -3692,7 +3964,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     fun deleteSelection() {
         if (selection.isEmpty()) return
         val changes = ChangeSet()
-        for (item in selection) {
+        for (item in selection + ridersOf(selection)) {
             val region = region(item.key, create = false) ?: continue
             item.stroke?.let { if (region.strokes.remove(it)) changes.remove(item.key, it) }
             item.element?.let {
@@ -3719,7 +3991,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         val toOrigin = Matrix().apply { setTranslate(-selectionBounds.left, -selectionBounds.top) }
         val strokes = ArrayList<Stroke>()
         val elements = ArrayList<Element>()
-        for (item in selection) {
+        for (item in selection + ridersOf(selection)) {
             val region = region(item.key, create = false) ?: continue
             item.stroke?.let { s ->
                 SelectionMath.transformed(s, region.originX, region.originY, toOrigin, 1f, 0f, 0f)?.let(strokes::add)
@@ -3747,43 +4019,72 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
 
     /** Pastes the clipboard centred on a document point and selects it. One undo step. */
     fun pasteAt(cx: Float, cy: Float) {
-        if (InkClipboard.isEmpty() || width == 0) return
-        val place = Matrix().apply { setTranslate(cx - InkClipboard.width / 2, cy - InkClipboard.height / 2) }
-        importClipboardAssets()
+        if (InkClipboard.isEmpty()) return
+        insertCopy(InkClipboard.strokes, InkClipboard.elements, InkClipboard.assetDir, InkClipboard.width, InkClipboard.height, cx, cy, 1f)
+    }
+
+    /** The document point at a point of this view, in pixels. */
+    fun docPoint(x: Float, y: Float): Pair<Float, Float> = toDocX(x) to toDocY(y)
+
+    /** What's selected, to be kept in the elements library; null when nothing is. */
+    fun selectionToKeep(): io.github.parthkinkar.openink.storage.ClipContent? {
+        val dir = assets?.dir ?: return null
+        if (selection.isEmpty()) return null
+        val (strokes, elements) = copiedSelection()
+        return io.github.parthkinkar.openink.storage.ClipContent(strokes, elements, dir, selectionBounds.width(), selectionBounds.height())
+    }
+
+    /**
+     * Puts copied things (their top-left corner at 0,0, [w] × [h] points, their pictures in [from])
+     * on the page, [size] times as big, centred on a document point, and selects them. One undo step.
+     */
+    fun insertCopy(strokes: List<Stroke>, elements: List<Element>, from: java.io.File?, w: Float, h: Float, cx: Float, cy: Float, size: Float) {
+        if (width == 0) return
+        val place = Matrix().apply { setTranslate(-w / 2, -h / 2); postScale(size, size); postTranslate(cx, cy) }
+        importAssets(elements, from)
         val changes = ChangeSet()
         val pasted = ArrayList<Selected>()
         val r = RectF()
         val center = FloatArray(2)
-        for (stroke in InkClipboard.strokes) {
-            if (!SelectionMath.bounds(stroke, 0f, 0f, r)) continue
-            center[0] = r.centerX(); center[1] = r.centerY()
-            place.mapPoints(center)
-            val to = regionForNewStroke(center[0], center[1]) ?: continue
-            val placed = SelectionMath.transformed(stroke, 0f, 0f, place, 1f, to.originX, to.originY) ?: continue
-            to.strokes.add(placed)
-            changes.add(to.key, placed)
-            pasted += Selected(to.key, stroke = placed)
-        }
-        for (element in InkClipboard.elements) {
+        val fresh = newIds(elements)
+        val ids = HashMap<String, String>()
+        val homes = HashMap<String, RegionAccess>() // where each object went
+        // Objects first: ink in table cells belongs to the table pasted with it.
+        for (element in elements) {
             center[0] = element.cx; center[1] = element.cy
             place.mapPoints(center)
             val to = regionForNewStroke(center[0], center[1]) ?: continue
             // A pasted object is a new object: give it a new id.
-            val placed = ElementGeometry.transformed(element, 0f, 0f, place, to.originX, to.originY).withNewId()
+            val placed = ElementGeometry.transformed(element, 0f, 0f, place, to.originX, to.originY).renewed(fresh)
+            ids[element.id] = placed.id
+            homes[element.id] = to
             to.elements.add(placed)
             changes.addElement(to.key, placed)
             pasted += Selected(to.key, element = placed)
+        }
+        for (stroke in strokes) {
+            if (!SelectionMath.bounds(stroke, 0f, 0f, r)) continue
+            center[0] = r.centerX(); center[1] = r.centerY()
+            place.mapPoints(center)
+            val to = InkMarks.cellOf(stroke)?.let { homes[it.tableId] } ?: regionForNewStroke(center[0], center[1]) ?: continue
+            val placed = SelectionMath.transformed(stroke, 0f, 0f, place, size, to.originX, to.originY) ?: continue
+            adopt(placed, ids, to)
+            // The cell it was written in is that much bigger too.
+            if (size != 1f) InkMarks.cellOf(placed)?.takeIf { it.tableId in ids.values }?.let { InkMarks.setCell(placed, it.scaled(size)) }
+            to.strokes.add(placed)
+            changes.add(to.key, placed)
+            pasted += Selected(to.key, stroke = placed)
         }
         changes.commit()
         setSelection(pasted)
     }
 
-    /** Pictures copied from another notebook are copied into this notebook's assets folder. */
-    private fun importClipboardAssets() {
+    /** Pictures copied from another notebook (or the elements library) are copied into this notebook's assets folder. */
+    private fun importAssets(elements: List<Element>, from: java.io.File?) {
         val target = assets?.dir ?: return
-        val source = InkClipboard.assetDir ?: return
+        val source = from ?: return
         if (source == target) return
-        for (name in InkClipboard.elements.flatMap { it.assetFiles }.distinct()) {
+        for (name in elements.flatMap { it.assetFiles }.distinct()) {
             val dest = java.io.File(target, name)
             if (!dest.exists()) runCatching { java.io.File(source, name).copyTo(dest) }
         }
@@ -3816,7 +4117,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     fun selectionImageJob(includeBackground: Boolean): ((CanvasStrokeRenderer) -> Bitmap)? {
         if (selection.isEmpty()) return null
         val area = RectF(selectionBounds).apply { inset(-SHOT_PADDING, -SHOT_PADDING) }
-        val strokes = selection.mapNotNull { item ->
+        val strokes = (selection + ridersOf(selection)).mapNotNull { item ->
             val s = item.stroke ?: return@mapNotNull null
             region(item.key, create = false)?.let { Triple(s, it.originX, it.originY) }
         }
@@ -3922,6 +4223,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             minY = minOf(minY, lassoYs[i]); maxY = maxOf(maxY, lassoYs[i])
         }
         val picked = ArrayList<Selected>()
+        var leftOut = false // something's in the loop, but not of a kind the filter picks
+        val filter = lassoFilter
         val r = RectF()
         for (region in regionsIn(minX, minY, maxX, maxY)) {
             for (element in region.elements) {
@@ -3930,18 +4233,21 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                 var inside = 0
                 for (i in 0..3) if (SelectionMath.inside(c[i * 2], c[i * 2 + 1], lassoXs, lassoYs, n)) inside++
                 val centerInside = SelectionMath.inside(element.cx + region.originX, element.cy + region.originY, lassoXs, lassoYs, n)
-                if (centerInside && inside >= 2) picked += Selected(region.key, element = element)
+                if (centerInside && inside >= 2) { if (filter.allows(element)) picked += Selected(region.key, element = element) else leftOut = true }
             }
             for (stroke in region.strokes) {
                 if (!SelectionMath.bounds(stroke, region.originX, region.originY, r)) continue
                 if (r.right < minX || r.left > maxX || r.bottom < minY || r.top > maxY) continue
                 if (SelectionMath.strokeInside(stroke, region.originX, region.originY, lassoXs, lassoYs, n)) {
-                    picked += Selected(region.key, stroke = stroke)
+                    if (filter.allowsInk(InkOrder.isHighlighter(stroke))) picked += Selected(region.key, stroke = stroke) else leftOut = true
                 }
             }
         }
         val loop = RectF(minX, minY, maxX, maxY)
-        if (picked.isEmpty()) {
+        if (picked.isEmpty() && leftOut) {
+            redraw()
+            onLassoFiltered()
+        } else if (picked.isEmpty()) {
             // Nothing of the user's in it, but a part of a printed page: that can go to the notes.
             printedArea = printedPageAt(loop.centerX(), loop.centerY())?.takeIf { it.intersect(loop) && it.width() >= MIN_PRINTED && it.height() >= MIN_PRINTED }
             redraw()
@@ -4011,7 +4317,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             val m = Matrix()
             val tidy = tidyMoves
             // Objects, then highlighter, then pen ink.
-            fun draw(pass: Int) { for ((index, item) in selection.withIndex()) {
+            val lifted = if (tidy == null) selection + riders else selection
+            fun draw(pass: Int) { for ((index, item) in lifted.withIndex()) {
                 if (pass == 0 && (item.element == null || item.element is TapeElement)) continue
                 if (pass == 3 && item.element !is TapeElement) continue
                 if (pass in 1..2 && item.stroke?.let { InkOrder.isHighlighter(it) == (pass == 1) } != true) continue
@@ -4032,7 +4339,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                 canvas.restoreToCount(save)
             } }
             draw(0)
-            if (selection.any { it.stroke?.let(InkOrder::isHighlighter) == true }) {
+            if (lifted.any { it.stroke?.let(InkOrder::isHighlighter) == true }) {
                 InkOrder.highlights(canvas, looksDark(selectionBounds.centerX(), selectionBounds.centerY())) { draw(1) }
             }
             draw(2)
@@ -4105,7 +4412,10 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         private val removedAt = HashMap<String, MutableMap<String, Int>>()
         private val addedAt = HashMap<String, MutableMap<String, Int>>()
 
-        fun remove(key: String, stroke: Stroke) { removed.getOrPut(key) { mutableListOf() } += stroke }
+        fun remove(key: String, stroke: Stroke) {
+            if (added[key]?.remove(stroke) == true) return // made in this same step
+            removed.getOrPut(key) { mutableListOf() } += stroke
+        }
         fun add(key: String, stroke: Stroke) { added.getOrPut(key) { mutableListOf() } += stroke }
         fun removeElement(key: String, e: Element, index: Int? = null) {
             removedElements.getOrPut(key) { mutableListOf() } += e
@@ -4203,10 +4513,111 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         return to.key to mark.id
     }
 
-    // ---- Links to other notes ---------------------------------------------------------------------
+    // ---- Links ------------------------------------------------------------------------------------
 
-    /** What a link badge is put beside: an area in document coordinates and the badge's size. */
-    class LinkAnchor(val area: RectF, val markSize: Float)
+    /**
+     * What a link is made from: an area in document coordinates, the badge's size, and the ink (with
+     * its region) and objects it belongs to.
+     */
+    class LinkAnchor(val area: RectF, val markSize: Float, internal val ink: List<Pair<String, Stroke>> = emptyList(), internal val objects: Set<String> = emptySet())
+
+    /** The part of an object a link's box covers (document coordinates): a text box only as far as its words go. */
+    private fun linkedArea(e: Element, region: RegionAccess): LinkBox {
+        val r = RectF()
+        ElementGeometry.bounds(e, region.originX, region.originY, r)
+        if (e is TextElement && e.rotation == 0f) r.right = minOf(r.right, region.originX + e.cx - e.width / 2 + TextMeasure.textRight(e))
+        return LinkBox(r.left, r.top, r.right, r.bottom)
+    }
+
+    /**
+     * Badges whose ink or objects changed in a step that is being recorded: moved to what is left of
+     * them, or removed with the last of it, as part of the same step ([LinkRegions]).
+     */
+    private fun followLinks(changes: List<RegionChange>): List<RegionChange> {
+        val lost = HashSet<String>() // badges whose ink changed
+        val objects = HashSet<String>()
+        val self = HashSet<String>() // badges that changed themselves
+        for (c in changes) {
+            for (s in c.removed) InkMarks.linkOf(s)?.let { lost += it }
+            for (s in c.added) InkMarks.linkOf(s)?.let { lost += it }
+            for (e in c.removedElements) if (e is io.github.parthkinkar.openink.model.LinkMarkElement) self += e.id else objects += e.id
+            for (e in c.addedElements) if (e is io.github.parthkinkar.openink.model.LinkMarkElement) self += e.id else objects += e.id
+        }
+        if (lost.isEmpty() && objects.isEmpty() && self.isEmpty()) return changes
+        class Badge(val region: RegionAccess, val mark: io.github.parthkinkar.openink.model.LinkMarkElement, val lost: Boolean)
+        val regions = allRegionKeys().mapNotNull { region(it, create = false) }
+        val touched = regions.flatMap { r ->
+            r.elements.mapNotNull { e ->
+                val mark = e as? io.github.parthkinkar.openink.model.LinkMarkElement ?: return@mapNotNull null
+                val gone = mark.id in lost || (objects.isNotEmpty() && mark.members.any { it in objects })
+                if (gone || mark.id in self) Badge(r, mark, gone) else null
+            }
+        }
+        if (touched.isEmpty()) return changes
+        // The boxes of what still belongs to each of them.
+        val ids = touched.mapTo(HashSet()) { it.mark.id }
+        val named = HashMap<String, MutableList<String>>()
+        for (b in touched) for (m in b.mark.members) named.getOrPut(m) { ArrayList() } += b.mark.id
+        val boxes = HashMap<String, MutableList<LinkBox>>()
+        val r = RectF()
+        for (region in regions) {
+            for (s in region.strokes) {
+                val id = InkMarks.linkOf(s)?.takeIf { it in ids } ?: continue
+                if (SelectionMath.bounds(s, region.originX, region.originY, r)) boxes.getOrPut(id) { ArrayList() } += LinkBox(r.left, r.top, r.right, r.bottom)
+            }
+            if (named.isNotEmpty()) for (e in region.elements) named[e.id]?.forEach { id -> boxes.getOrPut(id) { ArrayList() } += linkedArea(e, region) }
+        }
+        val result = LinkedHashMap<String, RegionChange>()
+        changes.forEach { result[it.key] = it }
+        fun changed(key: String, change: (RegionChange) -> RegionChange) {
+            if (key !in result) markModified(key)
+            result[key] = change(result[key] ?: RegionChange(key, removed = emptyList(), added = emptyList()))
+        }
+        for (b in touched) {
+            val left = boxes[b.mark.id].orEmpty()
+            val area = LinkRegions.union(left)
+            val home = area?.let { regionForNewStroke((it.left + it.right) / 2, (it.top + it.bottom) / 2) } ?: b.region
+            val limit = regionWidth(home.key)?.minus(2f) ?: Float.MAX_VALUE
+            val now = LinkRegions.follow(
+                b.mark, left.map { LinkBox(it.left - home.originX, it.top - home.originY, it.right - home.originX, it.bottom - home.originY) }, b.lost, limit,
+            )
+            if (now == b.mark && home.key == b.region.key) continue
+            val index = b.region.elements.indexOfFirst { it.id == b.mark.id }
+            if (index < 0) continue
+            b.region.elements.removeAt(index)
+            changed(b.region.key) { c ->
+                // Already put there by this step: then it only ends up elsewhere.
+                if (c.addedElements.any { it.id == b.mark.id }) c.copy(addedElements = c.addedElements.filterNot { it.id == b.mark.id }, addedAt = c.addedAt - b.mark.id)
+                else c.copy(removedElements = c.removedElements + b.mark, removedAt = c.removedAt + (b.mark.id to index))
+            }
+            if (now != null) {
+                val at = if (home.key == b.region.key) index else home.elements.size
+                home.elements.add(at, now)
+                changed(home.key) { it.copy(addedElements = it.addedElements + now, addedAt = it.addedAt + (now.id to at)) }
+            }
+            // The selection may hold the badge as it was.
+            if (selection.any { it.element?.id == b.mark.id })
+                selection = selection.mapNotNull { item -> if (item.element?.id != b.mark.id) item else now?.let { Selected(home.key, element = it) } }
+        }
+        return result.values.filter { it.removed.isNotEmpty() || it.added.isNotEmpty() || it.removedElements.isNotEmpty() || it.addedElements.isNotEmpty() }
+    }
+
+    /** The selection's link: its badge, when everything selected belongs to that one link. */
+    fun selectionLink(): Pair<String, io.github.parthkinkar.openink.model.LinkMarkElement>? {
+        if (selection.isEmpty()) return null
+        val objects = selection.mapNotNull { it.element }.filter { it !is io.github.parthkinkar.openink.model.LinkMarkElement }.map { it.id }
+        val badges = selection.mapNotNull { (it.element as? io.github.parthkinkar.openink.model.LinkMarkElement)?.id }.distinct()
+        val ink = selection.mapNotNull { it.stroke }.map(InkMarks::linkOf).toSet()
+        val id = (badges + ink.filterNotNull()).distinct().let { if (it.size > 1) return null else it.singleOrNull() }
+        if (id == null && (null in ink || objects.isEmpty())) return null
+        for (key in allRegionKeys()) for (e in region(key, create = false)?.elements.orEmpty()) {
+            if (e !is io.github.parthkinkar.openink.model.LinkMarkElement || (if (id != null) e.id != id else objects.first() !in e.members)) continue
+            // An older badge names nothing: lassoed with its writing, it's still that writing's link.
+            val named = e.members.isNotEmpty() || hasInkOf(e.id)
+            return (key to e).takeIf { !named || (null !in ink && objects.all { it in e.members }) }
+        }
+        return null
+    }
 
     /** The paper's printed lines (ruled, grid) around a document point, in document coordinates. */
     protected abstract fun printedLinesAt(docX: Float, docY: Float): Tidy.Guide?
@@ -4234,25 +4645,61 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         (selection.singleOrNull()?.element as? TextElement)?.takeIf { it.rotation == 0f }?.let { t ->
             region(selection.single().key, create = false)?.let { area.right = it.originX + t.cx - t.width / 2 + TextMeasure.textRight(t) }
         }
-        return LinkAnchor(area, (lineH * 0.7f).coerceIn(LINK_MARK_MIN, LINK_MARK_MAX))
+        return LinkAnchor(
+            area, (lineH * 0.7f).coerceIn(LINK_MARK_MIN, LINK_MARK_MAX),
+            selection.mapNotNull { item -> item.stroke?.let { item.key to it } },
+            selection.mapNotNullTo(HashSet()) { item -> item.element?.takeIf { it !is io.github.parthkinkar.openink.model.LinkMarkElement }?.id },
+        )
     }
 
-    /** Puts a link badge at the right of [anchor] (kept on the page). One undo step. */
-    fun addLinkMark(anchor: LinkAnchor, targetNotebookId: String, targetPageId: String?) {
+    /**
+     * Links what [anchor] was made from to [target] ([here] is this notebook), with a badge at its
+     * right (kept on the page). What had a link gets this one instead. One undo step.
+     */
+    fun addLinkMark(anchor: LinkAnchor, target: io.github.parthkinkar.openink.model.LinkTarget, here: String) {
         val area = anchor.area
         val to = regionForNewStroke(area.centerX(), area.centerY()) ?: return
-        val size = anchor.markSize
-        val limit = regionWidth(to.key)?.let { to.originX + it - 2f } ?: Float.MAX_VALUE
-        val right = minOf(area.right + size * Flip.LINK_ROOM, limit)
-        val left = minOf(area.left, right - size)
-        val height = maxOf(area.height(), size)
-        val mark = io.github.parthkinkar.openink.model.LinkMarkElement(
-            newId(), (left + right) / 2 - to.originX, area.centerY() - to.originY, right - left, height, 0f, targetNotebookId, targetPageId, size,
-        )
-        to.elements.add(mark)
         clearSelection()
-        ChangeSet().apply { addElement(to.key, mark) }.commit()
+        val changes = ChangeSet()
+        val id = newId()
+        for ((key, stroke) in anchor.ink) {
+            val region = region(key, create = false) ?: continue
+            val i = region.strokes.indexOf(stroke)
+            if (i < 0) continue
+            // A new stroke, so undo brings back one without this link.
+            val linked = InkMarks.copyOf(stroke).also { InkMarks.setLink(it, id) }
+            region.strokes[i] = linked
+            changes.remove(key, stroke)
+            changes.add(key, linked)
+        }
+        val present = HashSet<String>()
+        for (key in allRegionKeys()) {
+            val region = region(key, create = false) ?: continue
+            for (i in region.elements.indices.reversed()) {
+                val e = region.elements[i]
+                if (e.id in anchor.objects) present += e.id
+                if (e !is io.github.parthkinkar.openink.model.LinkMarkElement) continue
+                val rest = LinkRegions.without(e, anchor.objects)
+                if (rest === e) continue
+                changes.removeElement(key, e, i)
+                if (rest.members.isEmpty() && !hasInkOf(e.id)) region.elements.removeAt(i) else {
+                    region.elements[i] = rest
+                    changes.addElement(key, rest)
+                }
+            }
+        }
+        val size = anchor.markSize
+        val blank = io.github.parthkinkar.openink.model.LinkMarkElement(id, 0f, 0f, size, size, 0f, here, null, size, members = anchor.objects.filter { it in present })
+        val limit = regionWidth(to.key)?.minus(2f) ?: Float.MAX_VALUE
+        val mark = LinkRegions.placed(blank, LinkBox(area.left - to.originX, area.top - to.originY, area.right - to.originX, area.bottom - to.originY), limit)
+            .leadingTo(target, here)
+        to.elements.add(mark)
+        changes.addElement(to.key, mark)
+        changes.commit()
     }
+
+    private fun hasInkOf(badgeId: String) =
+        allRegionKeys().any { key -> region(key, create = false)?.strokes.orEmpty().any { InkMarks.linkOf(it) == badgeId } }
 
     /** Puts a link badge that belongs to no writing at the top right of the page (or view) on screen. */
     fun addLinkMarkToPage(targetNotebookId: String, targetPageId: String?) {
@@ -5008,7 +5455,21 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     private var linkHoverShown = false
     private val showLinkHover = Runnable { linkHoverShown = true; redraw() }
 
+    /** The link badge under a hovering pen: its things are outlined and named. */
+    private var badgeHover: Pair<String, io.github.parthkinkar.openink.model.LinkMarkElement>? = null
+    /** What a hovering pen reads beside a link badge: where it leads. */
+    var linkMarkName: (io.github.parthkinkar.openink.model.LinkMarkElement) -> String? = { null }
+
     private fun watchLinkHover(event: MotionEvent) {
+        val badge = if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT) null else linkMarkAt(event.x, event.y)
+        if (badge != null) {
+            if (badge.second.id == badgeHover?.second?.id) return
+            endLinkHover()
+            badgeHover = badge
+            postDelayed(showLinkHover, LINK_HOVER_MS)
+            return
+        }
+        if (badgeHover != null) endLinkHover()
         val at = if (event.actionMasked == MotionEvent.ACTION_HOVER_EXIT || !toolOpensLinks()) null else pdfLinkAt(event.x, event.y, LINK_PEN_DP)
         if (at?.link === linkHover?.link && at?.originY == linkHover?.originY) return
         endLinkHover()
@@ -5019,6 +5480,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     private fun endLinkHover() {
         removeCallbacks(showLinkHover)
         linkHover = null
+        badgeHover = null
         if (linkHoverShown) { linkHoverShown = false; redraw() }
     }
 
@@ -5059,7 +5521,20 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             linkPaint.alpha = (placeFlashAlpha * 70).roundToInt()
             canvas.drawRoundRect(linkBox, round, round, linkPaint)
         }
-        val hover = linkHover?.takeIf { linkHoverShown } ?: return
+        if (!linkHoverShown) return
+        badgeHover?.let { (key, mark) ->
+            val region = region(key, create = false) ?: return
+            val all = RectF()
+            ElementGeometry.bounds(mark, region.originX, region.originY, all)
+            docToScreen.mapRect(all)
+            linkPaint.style = Paint.Style.STROKE
+            linkPaint.strokeWidth = 1.5f * density
+            linkPaint.color = LINK_COLOR
+            canvas.drawRoundRect(all, round, round, linkPaint)
+            linkMarkName(mark)?.let { drawLinkName(canvas, all, it) }
+            return
+        }
+        val hover = linkHover ?: return
         linkPaint.style = Paint.Style.STROKE
         linkPaint.strokeWidth = 1.5f * density
         linkPaint.color = LINK_COLOR
@@ -5072,7 +5547,11 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             canvas.drawRoundRect(linkBox, round, round, linkPaint)
             if (all.isEmpty) all.set(linkBox) else all.union(linkBox)
         }
-        val name = pdfLinkName(hover.link) ?: return
+        drawLinkName(canvas, all, pdfLinkName(hover.link) ?: return)
+    }
+
+    /** Where a hovered link leads, in a small dark label beside [all] (screen coordinates). */
+    private fun drawLinkName(canvas: Canvas, all: RectF, name: String) {
         linkPaint.style = Paint.Style.FILL
         linkPaint.textSize = 13 * density
         val pad = 8 * density
@@ -5114,6 +5593,22 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             if (!isHidden(hit)) return region.key to hit
         }
         return null
+    }
+
+    /** The link whose things lie under a screen point (its badge needn't be hit), with the region of its badge. */
+    private fun linkedAt(sx: Float, sy: Float): Pair<String, io.github.parthkinkar.openink.model.LinkMarkElement>? {
+        if (notesHidden) return null
+        val x = toDocX(sx)
+        val y = toDocY(sy)
+        var best: Pair<String, io.github.parthkinkar.openink.model.LinkMarkElement>? = null
+        val box = RectF()
+        for (region in regionsIn(x, y, x, y)) for (e in region.elements) {
+            if (e !is io.github.parthkinkar.openink.model.LinkMarkElement || isHidden(e)) continue
+            ElementGeometry.bounds(e, region.originX, region.originY, box)
+            // Of links inside one another, the smallest.
+            if (box.contains(x, y) && (best == null || e.width * e.height < best.second.let { it.width * it.height })) best = region.key to e
+        }
+        return best
     }
 
     /** The link badge under a screen point, with its region. */
@@ -5389,7 +5884,9 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                     if (!viewOnly) checklistAt(event.x, event.y)?.let { (key, box, start) -> flipChecklist(key, box, start); return }
                     if (tapPlayed(event.x, event.y, PLAYED_FINGER_DP)) return
                     pdfLinkAt(event.x, event.y, LINK_FINGER_DP)?.let { onPdfLinkTap(it.link); return }
-                    passageAt(event.x, event.y, LINK_FINGER_DP, writing = false)?.let { (key, note) -> onPassageTap(key, note) }
+                    passageAt(event.x, event.y, LINK_FINGER_DP, writing = false)?.let { (key, note) -> onPassageTap(key, note); return }
+                    // While reading or selecting, the linked things open the link as well as the badge does.
+                    if ((viewOnly || tool == Tool.LASSO) && !panMoved) linkedAt(event.x, event.y)?.let { (key, mark) -> onLinkMarkTap(key, mark, event.x, event.y) }
                 }
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
@@ -5539,6 +6036,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             val stroke = Stroke(Brushes.create(if (highlight) Tool.HIGHLIGHTER else Tool.PEN, colorArgb, size), batch)
             InkMarks.set(stroke, recordClock?.invoke())
             if (line != TextLine.STRIKE) InkMarks.setDate(stroke, now)
+            InkMarks.setCell(stroke, tableCellFor(stroke, to))
             to.strokes.add(stroke)
             changes.add(to.key, stroke)
         }
@@ -5970,6 +6468,10 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
 
     /** Shape tool settings (set by the toolbar). */
     var shapeKind = ShapeKind.LINE
+        set(value) {
+            if (value != field) stopGrowing()
+            field = value
+        }
     var shapeColorArgb = 0xFF1B1B1F.toInt()
     var shapeWidthPt = 2f
 
@@ -5988,6 +6490,83 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     private var shapeStartY = 0f
     private var shapeEndX = 0f
     private var shapeEndY = 0f
+
+    /**
+     * The curve, connected lines or polygon being drawn point by point: the first drag puts it on the
+     * page, each tap or drag after that adds a point (one undo step each), a tap on the last point (or
+     * a polygon's first) ends it. [Growing.now] is its state when the pen went down.
+     */
+    private class Growing(val key: String, val id: String, val now: ShapeElement? = null)
+
+    private var growing: Growing? = null
+
+    private fun stopGrowing() {
+        if (growing == null) return
+        growing = null
+        redraw()
+    }
+
+    /** The growing shape as it's now on the page; null if there's none (any more, after undo or erasing). */
+    private fun grown(): ShapeElement? = growing?.let { g -> region(g.key, create = false)?.elements?.firstOrNull { it.id == g.id } as? ShapeElement }
+
+    private fun growingPoints(e: ShapeElement): List<ShapePoint> {
+        val (ox, oy) = growing?.let { regionOrigin(it.key) } ?: return emptyList()
+        return ShapeOutlines.pointsOf(e).map { ShapePoint(it.x + e.cx + ox, it.y + e.cy + oy) }
+    }
+
+    /** The pen is where a tap ends the growing shape. */
+    private fun onEndPoint(points: List<ShapePoint>): Boolean {
+        val reach = END_POINT_DP * density / scale
+        fun near(q: ShapePoint) = hypot(q.x - shapeEndX, q.y - shapeEndY) <= reach
+        return near(points.last()) || shapeKind == ShapeKind.POLYGON && points.size > 2 && near(points.first())
+    }
+
+    /** The growing shape with a point where the pen is, or a new one from the drag; document coordinates. */
+    private fun pointShape(): ShapeElement? {
+        val old = growing?.now
+        val points = if (old != null) growingPoints(old) else listOf(ShapePoint(shapeStartX, shapeStartY))
+        if (old == null && hypot(shapeEndX - shapeStartX, shapeEndY - shapeStartY) < MIN_SHAPE_PT) return null
+        if (points.isEmpty()) return null
+        val all = if (old != null && onEndPoint(points)) points else points + ShapePoint(shapeEndX, shapeEndY)
+        val box = ShapeOutlines.fit(shapeKind, all)
+        return ShapeElement(
+            old?.id ?: newId(), box.cx, box.cy, box.width, box.height, 0f, shapeKind,
+            old?.strokeArgb ?: shapeColorArgb, old?.strokeWidth ?: shapeWidthPt, null, points = box.points,
+        )
+    }
+
+    private fun endPointShape(shape: ShapeElement) {
+        val g = growing
+        val old = g?.now
+        if (g == null || old == null) {
+            val to = regionForNewStroke(shape.cx, shape.cy) ?: return redraw()
+            growing = Growing(to.key, shape.id)
+            addObject(shape)
+            return
+        }
+        if (onEndPoint(growingPoints(old))) return stopGrowing()
+        growing = Growing(g.key, g.id)
+        val (ox, oy) = regionOrigin(g.key) ?: return
+        replaceObject(g.key, old, shape.placed(shape.cx - ox, shape.cy - oy, shape.width, shape.height, 0f))
+    }
+
+    /** Rings on the points of a shape that takes more of them; the one that ends it is filled. */
+    private fun drawGrowingPoints(canvas: Canvas) {
+        if (viewOnly) return
+        val e = (if (mode == Mode.SHAPE) growing?.now else grown()) ?: return
+        val points = growingPoints(e)
+        val r = 4f * density
+        points.forEachIndexed { i, q ->
+            val ends = i == points.lastIndex || i == 0 && e.shape == ShapeKind.POLYGON && points.size > 2
+            growingPaint.style = if (ends) Paint.Style.FILL else Paint.Style.STROKE
+            canvas.drawCircle(screenX(q.x), screenY(q.y), if (ends) r * 1.3f else r, growingPaint)
+        }
+    }
+
+    private val growingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF4C6EF5.toInt()
+        strokeWidth = 1.5f * resources.displayMetrics.density
+    }
 
     private var tapeTarget: Pair<String, TapeElement>? = null
     private var tapeTap: TapeTap? = null
@@ -6019,6 +6598,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         shapeStartX = toDocX(event.getX(index)); shapeStartY = toDocY(event.getY(index))
         shapeEndX = shapeStartX; shapeEndY = shapeStartY
         drawingTape = tapeStyle.takeIf { tool == Tool.TAPE }
+        growing = growing?.takeIf { drawingTape == null }?.let { g -> grown()?.let { Growing(g.key, g.id, it) } }
         tapePage = if (drawingTape != null && this is PagedCanvasView) {
             regionForNewStroke(shapeStartX, shapeStartY)?.let {
                 RectF(it.originX, it.originY, it.originX + (regionWidth(it.key) ?: 0f), it.originY + (regionHeight(it.key) ?: 0f))
@@ -6036,6 +6616,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
 
     /** The shape being dragged, in document coordinates; null while it's too small to count. */
     private fun draggedShape(): ShapeElement? {
+        if (shapeKind in ShapeOutlines.POINT_KINDS) return pointShape()
         val dx = shapeEndX - shapeStartX
         val dy = shapeEndY - shapeStartY
         if (hypot(dx, dy) < MIN_SHAPE_PT) return null
@@ -6062,7 +6643,11 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         }
         drawingTape = null
         mode = Mode.IDLE
-        if (shape != null) addElement(shape) else redraw()
+        when {
+            shape is ShapeElement && shape.shape in ShapeOutlines.POINT_KINDS -> endPointShape(shape)
+            shape != null -> addElement(shape)
+            else -> redraw()
+        }
     }
 
     private val previewBox = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -6078,6 +6663,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             canvas.drawRect(minOf(tapDownX, dragX), minOf(tapDownY, dragY), maxOf(tapDownX, dragX), maxOf(tapDownY, dragY), previewBox)
             return
         }
+        if (growing != null) drawGrowingPoints(canvas)
         if (mode != Mode.SHAPE) return
         val shape = (if (drawingTape != null) draggedTape() else draggedShape()) ?: return
         val save = canvas.save()
@@ -6103,7 +6689,9 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         if (index < 0) return
         clearSelection()
         val changes = ChangeSet()
-        changes.removeElement(regionKey, region.elements[index])
+        val was = region.elements[index]
+        changes.removeElement(regionKey, was)
+        if (was is TableElement) followTable(regionKey, was, new as? TableElement, changes)
         if (new == null) region.elements.removeAt(index) else {
             region.elements[index] = new
             changes.addElement(regionKey, new)
@@ -6231,7 +6819,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     private val stickyInkHistory = StickyInkHistory()
 
     protected fun record(changes: List<RegionChange>, structure: StructureUndo? = null) {
-        undoStack.addLast(Edit(changes, structure))
+        undoStack.addLast(Edit(followLinks(changes), structure))
         if (undoStack.size > MAX_UNDO) undoStack.removeFirst()
         redoStack.clear()
         notifyHistory()
@@ -6314,8 +6902,14 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             is SentNote.Picture -> elements += io.github.parthkinkar.openink.model.ImageElement(newId(), cx, cy, fit.width, fit.height, 0f, note.asset)
             is SentNote.Ink -> {
                 val m = Matrix().apply { setScale(fit.scale, fit.scale); postTranslate(left, top) }
-                note.elements.mapTo(elements) { ElementGeometry.transformed(it, 0f, 0f, m, 0f, 0f).withNewId() }
-                note.strokes.mapNotNullTo(strokes) { SelectionMath.transformed(it, 0f, 0f, m, fit.scale, 0f, 0f) }
+                val ids = newIds(note.elements)
+                note.elements.mapTo(elements) { e -> ElementGeometry.transformed(e, 0f, 0f, m, 0f, 0f).renewed(ids) }
+                note.strokes.mapNotNullTo(strokes) { s ->
+                    SelectionMath.transformed(s, 0f, 0f, m, fit.scale, 0f, 0f)?.also {
+                        InkMarks.setCell(it, InkMarks.cellOf(it)?.scaled(fit.scale))
+                        adopt(it, ids, null)
+                    }
+                }
             }
         }
         val size = SentNote.BADGE
@@ -6325,18 +6919,24 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
 
     fun notifyHistory() = onHistoryChanged(undoStack.isNotEmpty(), redoStack.isNotEmpty())
 
-    /** Copy of an element with a fresh id (pasting creates new objects). */
-    protected fun Element.withNewId(): Element = when (this) {
-        is io.github.parthkinkar.openink.model.ImageElement -> copy(id = newId())
-        is TextElement -> copy(id = newId())
-        is ShapeElement -> copy(id = newId())
-        is StickyElement -> copy(id = newId())
-        is TapeElement -> copy(id = newId())
-        is TableElement -> copy(id = newId())
-        is io.github.parthkinkar.openink.model.PdfPageElement -> copy(id = newId())
-        // A pasted tick still belongs to the same task (both copies show its state).
-        is io.github.parthkinkar.openink.model.TaskMarkElement -> copy(id = newId())
-        is io.github.parthkinkar.openink.model.LinkMarkElement -> copy(id = newId())
+    /** New ids for copies of [elements], by their old ones. */
+    protected fun newIds(elements: List<Element>): Map<String, String> = elements.associate { it.id to newId() }
+
+    /** Copy of an element with its id from [ids] (pasting creates new objects); a link belongs to the copies of what it belonged to. */
+    protected fun Element.renewed(ids: Map<String, String>): Element {
+        val newId = ids.getValue(id)
+        return when (this) {
+            is io.github.parthkinkar.openink.model.ImageElement -> copy(id = newId)
+            is TextElement -> copy(id = newId)
+            is ShapeElement -> copy(id = newId)
+            is StickyElement -> copy(id = newId)
+            is TapeElement -> copy(id = newId)
+            is TableElement -> copy(id = newId)
+            is io.github.parthkinkar.openink.model.PdfPageElement -> copy(id = newId)
+            // A pasted tick still belongs to the same task (both copies show its state).
+            is io.github.parthkinkar.openink.model.TaskMarkElement -> copy(id = newId)
+            is io.github.parthkinkar.openink.model.LinkMarkElement -> LinkRegions.copied(this, newId, ids)
+        }
     }
 
     private companion object {
@@ -6379,6 +6979,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         const val PAGE_SIDE_MARGIN_DP = 20f
         /** A shape drag shorter than this (points) is ignored, so a stray tap draws nothing. */
         const val MIN_SHAPE_PT = 4f
+        /** How near a tap has to be to the last point of a growing shape to end it. */
+        const val END_POINT_DP = 14f
         /** Picture border widths for the selection bar's five thickness choices, points. */
         val IMAGE_BORDER_WIDTHS = floatArrayOf(1f, 2f, 4f, 6f, 10f)
         /** Smallest crop, as a fraction of the picture. */
