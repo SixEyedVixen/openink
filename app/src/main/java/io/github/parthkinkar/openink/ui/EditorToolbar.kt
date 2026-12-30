@@ -49,6 +49,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.roundToIntRect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -583,7 +588,9 @@ internal class ToolbarState(
     /** The lasso picks everything it touches. */
     val lassoTouch: Boolean, val onLassoTouch: (Boolean) -> Unit,
     /** Two quick taps on a tool ([onToolSettings]) open its settings card; [settingsFor] is the tool until the card is there. */
-    val settingsFor: ToolId?, val onSettingsShown: () -> Unit, val onToolSettings: (ToolId) -> Unit,
+    val settingsFor: ToolId?, val onSettingsShown: () -> Unit, val onToolSettings: (ToolId, IntRect?) -> Unit,
+    /** Where that tool's button is in the window: its card opens right there. */
+    val settingsAt: IntRect?,
     /** App settings shown on the pen and eraser cards (also in the notebook's Settings panel). */
     val scribbleToErase: Boolean, val onScribbleToErase: (Boolean) -> Unit,
     /** How much the pen in use follows pressure (see [io.github.parthkinkar.openink.canvas.PenPressure]). */
@@ -649,6 +656,8 @@ internal fun Toolbar(
 ) = with(state) {
     val c = Oi.colors
     val taps = remember { DoubleTap() }
+    val spots = remember { HashMap<ToolId, LayoutCoordinates>() }
+    fun spot(id: ToolId) = spots[id]?.takeIf { it.isAttached }?.boundsInWindow()?.roundToIntRect()
     val area = if (toolHover == null) Modifier else Modifier.penHover(onOver = { toolHover.enter(HoverArea.BAR) }, onLeft = { toolHover.leave(HoverArea.BAR) })
     FloatingBar(dock = true, area) {
         BarLine(vertical, dock = true) {
@@ -697,8 +706,8 @@ internal fun Toolbar(
                     }
                     ToolId.ELEMENTS -> ToolButton(id.label, selected = elementsOpen, onClick = { if (!taps.isSecond(id)) onElements() }) { outline -> ToolGlyph(id, outline) }
                     // An add-on, not a tool: it's shown or put away, whatever the tool.
-                    ToolId.RULER -> ToolButton(id.label, selected = ruler.on, onClick = {
-                        if (taps.isSecond(id)) { onToolSettings(id); return@ToolButton }
+                    ToolId.RULER -> ToolButton(id.label, selected = ruler.on, modifier = Modifier.onGloballyPositioned { spots[id] = it }, onClick = {
+                        if (taps.isSecond(id)) { onToolSettings(id, spot(id)); return@ToolButton }
                         onRuler(ruler.copy(on = !ruler.on))
                         if (!ruler.on) onRulerBar(true)
                     }) { outline -> ToolGlyph(id, outline) }
@@ -710,13 +719,13 @@ internal fun Toolbar(
                         ToolButton(
                             id.label, selected, onClick = {
                                 val second = taps.isSecond(id)
-                                if (mode != null) { onTool(mode); if (second) onToolSettings(id) }
+                                if (mode != null) { onTool(mode); if (second) onToolSettings(id, spot(id)) }
                             },
                             peeked = mode != null && toolHover?.shown == mode,
                             // Without its name, which would lie over the settings.
                             showName = toolHover == null,
-                            modifier = if (toolHover == null || mode == null) Modifier
-                            else Modifier.penHover(onOver = { toolHover.over(mode) }, onLeft = { toolHover.left(mode) }),
+                            modifier = if (toolHover == null || mode == null) Modifier.onGloballyPositioned { spots[id] = it }
+                            else Modifier.onGloballyPositioned { spots[id] = it }.penHover(onOver = { toolHover.over(mode) }, onLeft = { toolHover.left(mode) }),
                         ) { outline ->
                             ToolGlyph(if (penErasing && !eraser && current) ToolId.ERASER else id, outline)
                         }
@@ -877,7 +886,8 @@ private fun RoundBarButton(label: String, onClick: () -> Unit, icon: @Composable
 @Composable
 private fun RulerOptions(state: ToolbarState, vertical: Boolean) = with(state) {
     var card by remember { mutableStateOf(false) }
-    LaunchedEffect(settingsFor) { if (settingsFor == ToolId.RULER) { card = true; onSettingsShown() } }
+    var near by remember { mutableStateOf<IntRect?>(null) }
+    LaunchedEffect(settingsFor) { if (settingsFor == ToolId.RULER) { near = settingsAt; card = true; onSettingsShown() } }
     FloatingBar {
         BarLine(vertical) {
             RulerKind.entries.forEach { k ->
@@ -886,8 +896,8 @@ private fun RulerOptions(state: ToolbarState, vertical: Boolean) = with(state) {
             RulerAngleButton(rulerAngle, vertical) { onRuler(ruler.copy(angle = it)) }
             BarDivider(vertical)
             Box {
-                ToolSettingsButton(open = card) { card = !card }
-                if (card) ToolSettingsPopup("Ruler", Sym.Straighten, vertical, onDismiss = { card = false }) { RulerSettingsContent(ruler, onRuler) }
+                ToolSettingsButton(open = card) { near = null; card = !card }
+                if (card) ToolSettingsPopup("Ruler", Sym.Straighten, vertical, onDismiss = { card = false }, near = near) { RulerSettingsContent(ruler, onRuler) }
             }
         }
     }
@@ -900,8 +910,9 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
     var pickingColor by remember { mutableStateOf(false) }
     // The tool's settings card (⚙ at the end of the bar); closed when the tool changes.
     var card by remember(tool) { mutableStateOf(false) }
-    // Or by two quick taps on the tool.
-    LaunchedEffect(settingsFor, tool) { if (settingsFor != null && settingsFor.canvasTool() == tool) { card = true; onSettingsShown() } }
+    // Or by two quick taps on the tool: then it's beside that button.
+    var near by remember(tool) { mutableStateOf<IntRect?>(null) }
+    LaunchedEffect(settingsFor, tool) { if (settingsFor != null && settingsFor.canvasTool() == tool) { near = settingsAt; card = true; onSettingsShown() } }
     val current = if (tool == Tool.TEXT) textColor else color
     val pick = if (tool == Tool.TEXT) onTextColor else onColor
 
@@ -920,8 +931,8 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
     @Composable
     fun tune(title: String, sym: String, pinned: (@Composable () -> Unit)? = null, content: @Composable () -> Unit) {
         Box {
-            ToolSettingsButton(open = card) { card = !card }
-            if (card) ToolSettingsPopup(title, sym, vertical, onDismiss = { card = false }, pinned = pinned) { content() }
+            ToolSettingsButton(open = card) { near = null; card = !card }
+            if (card) ToolSettingsPopup(title, sym, vertical, onDismiss = { card = false }, pinned = pinned, near = near) { content() }
         }
     }
 
@@ -1002,14 +1013,14 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
                     // The lasso card can show the clipboard history in its place.
                     var history by remember { mutableStateOf(false) }
                     Box {
-                        ToolSettingsButton(open = card) { card = !card; history = false }
+                        ToolSettingsButton(open = card) { near = null; card = !card; history = false }
                         if (card) {
                             if (history) {
-                                ToolSettingsPopup("Clipboard", Sym.ContentPaste, vertical, onDismiss = { card = false }) {
+                                ToolSettingsPopup("Clipboard", Sym.ContentPaste, vertical, onDismiss = { card = false }, near = near) {
                                     ClipboardCardContent(clipEntries, clipThumb, onPaste = { card = false; onClipPaste(it) }, onDelete = onClipDelete, onClear = onClipClear)
                                 }
                             } else {
-                                ToolSettingsPopup("Lasso select", Sym.LassoSelect, vertical, onDismiss = { card = false }) {
+                                ToolSettingsPopup("Lasso select", Sym.LassoSelect, vertical, onDismiss = { card = false }, near = near) {
                                     LassoCardContent(selectMode, onSelectMode, lassoTouch, onLassoTouch, lassoFilter, onLassoFilter, canPaste, onPaste = { card = false; onPaste() }, onOpenClipboard = { history = true })
                                 }
                             }
@@ -1242,12 +1253,18 @@ internal fun ColorDot(color: Color, selected: Boolean, size: Dp = 30.dp, dot: Dp
     }
 }
 
+/** Makes what shows night colours follow the settings of [NightMode], which the page itself is told about. */
+internal object NightLook {
+    var changes by mutableIntStateOf(0)
+    inline fun <T> of(colour: () -> T): T { changes; return colour() }
+}
+
 /** How ink, shapes and text of this colour show on the page; the colour to store for one picked there. */
-internal fun Color.inkAt(night: Boolean): Color = if (night && this != Color.Unspecified) Color(NightMode.ink(toArgb())) else this
+internal fun Color.inkAt(night: Boolean): Color = if (night && this != Color.Unspecified) NightLook.of { Color(NightMode.ink(toArgb())) } else this
 internal fun Color.pickedAt(night: Boolean): Color = if (night) Color(NightMode.pickedInk(toArgb())) else this
 
 /** How a surface of this colour (a text box's background, a note) shows on the page. */
-internal fun Color.fillAt(night: Boolean): Color = if (night) Color(NightMode.fill(toArgb())) else this
+internal fun Color.fillAt(night: Boolean): Color = if (night) NightLook.of { Color(NightMode.fill(toArgb())) } else this
 
 /** Text on a fill of colour [fillArgb], as the document shows it. */
 internal fun Color.onFillAt(night: Boolean, fillArgb: Int): Color = if (night) Color(NightMode.onFill(toArgb(), fillArgb)) else this

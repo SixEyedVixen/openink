@@ -105,13 +105,14 @@ private fun Modifier.guardedBy(guard: PalmGuard) = pointerInput(guard) {
  * a bottom toolbar), its left edge lined up with the button; beside it for a toolbar on the left
  * or right edge, its top level with the button. It moves only as far as needed to stay inside
  * the window. Tapping outside or Back closes it. [pinned] stays at the top while the rest scrolls;
- * it is meant for writing on, so a resting hand is ignored.
+ * it is meant for writing on, so a resting hand is ignored. [near] is the button to open at (in the
+ * window) if it isn't the one this is called beside.
  */
 @Composable
-internal fun ToolSettingsPopup(title: String, sym: String, vertical: Boolean, onDismiss: () -> Unit, pinned: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun ToolSettingsPopup(title: String, sym: String, vertical: Boolean, onDismiss: () -> Unit, pinned: (@Composable () -> Unit)? = null, near: IntRect? = null, content: @Composable ColumnScope.() -> Unit) {
     val density = LocalDensity.current
-    val provider = remember(vertical, density) {
-        BesideAnchor(vertical, gap = with(density) { 12.dp.roundToPx() }, margin = with(density) { 12.dp.roundToPx() }, pad = with(density) { CardShadowRoom.roundToPx() })
+    val provider = remember(vertical, density, near) {
+        BesideAnchor(vertical, near, gap = with(density) { 12.dp.roundToPx() }, margin = with(density) { 12.dp.roundToPx() }, pad = with(density) { CardShadowRoom.roundToPx() })
     }
     val maxHeight = (LocalConfiguration.current.screenHeightDp - 24).dp - CardShadowRoom * 2
     val c = Oi.colors
@@ -162,8 +163,11 @@ internal fun ToolSettingsPopup(title: String, sym: String, vertical: Boolean, on
 private val CardShadowRoom = 24.dp
 
 /** Places the card (whose popup has [pad] of shadow room on every side) next to the anchor. */
-private class BesideAnchor(val vertical: Boolean, val gap: Int, val margin: Int, val pad: Int) : PopupPositionProvider {
-    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+private class BesideAnchor(val vertical: Boolean, val near: IntRect?, val gap: Int, val margin: Int, val pad: Int) : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset =
+        place(near ?: anchorBounds, windowSize, popupContentSize)
+
+    private fun place(anchorBounds: IntRect, windowSize: IntSize, popupContentSize: IntSize): IntOffset {
         // The card itself, without the shadow room.
         val w = popupContentSize.width - 2 * pad
         val h = popupContentSize.height - 2 * pad

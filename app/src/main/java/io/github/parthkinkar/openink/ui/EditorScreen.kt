@@ -360,6 +360,8 @@ class EditorTools(saved: String) {
     var lassoTouch by mutableStateOf(ToolMemory.lassoTouch)
     /** A tool was tapped twice: its settings card opens as soon as its bar is there. */
     var settingsFor by mutableStateOf<ToolId?>(null)
+    /** Where that tool was tapped, in the window. */
+    var settingsAt by mutableStateOf<androidx.compose.ui.unit.IntRect?>(null)
     var stylusOnly by mutableStateOf(ToolMemory.stylusOnly)
     var selectMode by mutableStateOf(ToolMemory.selectMode)
     var tape by mutableStateOf(ToolMemory.tape)
@@ -1336,6 +1338,7 @@ fun EditorScreen(
     LaunchedEffect(surface, nightMode, settings.nightInvertPictures, settings.nightBlackPaper, light, dark) {
         session.nightMode = nightMode
         surface.setNight(nightMode, settings.nightInvertPictures, settings.nightBlackPaper, inksOnDark(light, dark))
+        NightLook.changes++
         viewportTick++ // what's being typed changes its colours too
     }
 
@@ -1578,11 +1581,12 @@ fun EditorScreen(
         eraserFilter = eraserFilter, onEraserFilter = { eraserFilter = it },
         lassoFilter = lassoFilter, onLassoFilter = { lassoFilter = it },
         lassoTouch = lassoTouch, onLassoTouch = { lassoTouch = it },
-        settingsFor = tools.settingsFor, onSettingsShown = { tools.settingsFor = null },
-        onToolSettings = { id ->
+        settingsFor = tools.settingsFor, settingsAt = tools.settingsAt, onSettingsShown = { tools.settingsFor = null },
+        onToolSettings = { id, at ->
             if (id == ToolId.RULER) ruler = ruler.copy(on = true)
             tools.rulerBar = id == ToolId.RULER
             optionsOpen = true
+            tools.settingsAt = at
             tools.settingsFor = id
         },
         scribbleToErase = settings.scribbleToErase, onScribbleToErase = app.settings::setScribbleToErase,
