@@ -108,6 +108,8 @@ data class AppSettings(
     val holdToStraighten: Boolean = true,
     /** A quick pen tap on a link of an imported PDF opens it (view-only: always). */
     val penOpensLinks: Boolean = true,
+    /** One tap on anything linked opens the link; off: while editing, a tap on the badge shows the link first. */
+    val tapOpensLinks: Boolean = true,
     /** How much the pen's shakes are evened out: 0 (off) to 10. */
     val penSmoothing: Int = 0,
     /** Addresses the user marked "Not a link" (as Links.key), on this tablet. */
@@ -135,7 +137,7 @@ data class AppSettings(
     val hoverDelayMs: Int = 500,
     /** Night mode also darkens inserted pictures (off: they keep their real colours). */
     val nightInvertPictures: Boolean = false,
-    /** Night mode shows light paper pure black instead of dark grey. */
+    /** Night mode shows light paper, and the area around the pages, pure black instead of dark grey. */
     val nightBlackPaper: Boolean = false,
     /** The dark app theme on true black instead of charcoal. */
     val pureBlack: Boolean = false,
@@ -214,6 +216,7 @@ class SettingsRepository(context: Context, private val scope: CoroutineScope) {
     private val keyRecent = stringPreferencesKey("recent_notebooks")
     private val keyTools = stringPreferencesKey("tool_choices")
     private val keyPenLinks = booleanPreferencesKey("pen_opens_links")
+    private val keyTapLinks = booleanPreferencesKey("tap_opens_links")
     private val keyEraserBack = booleanPreferencesKey("eraser_back_to_pen")
     private val keyEraserGrows = booleanPreferencesKey("eraser_grows")
     private val keyScribble = booleanPreferencesKey("scribble_to_erase")
@@ -301,6 +304,7 @@ class SettingsRepository(context: Context, private val scope: CoroutineScope) {
             straightHighlighter = this[keyStraightHighlighter] ?: false,
             holdToStraighten = this[keyHoldStraight] ?: true,
             penOpensLinks = this[keyPenLinks] ?: true,
+            tapOpensLinks = this[keyTapLinks] ?: true,
             penSmoothing = (this[keyPenSmoothing] ?: 0).coerceIn(0, 10),
             ignoredLinks = this[keyIgnoredLinks].orEmpty().split('\n').filter { it.isNotEmpty() }.toSet(),
             fingerTaps = this[keyFingerTaps] ?: true,
@@ -410,6 +414,7 @@ class SettingsRepository(context: Context, private val scope: CoroutineScope) {
     fun setToolbarPosition(position: ToolbarPosition) = save { it[keyToolbar] = position.name }
 
     fun setPenOpensLinks(on: Boolean) = save { it[keyPenLinks] = on }
+    fun setTapOpensLinks(on: Boolean) = save { it[keyTapLinks] = on }
     fun setEraserBackToPen(on: Boolean) = save { it[keyEraserBack] = on }
     fun setEraserGrows(on: Boolean) = save { it[keyEraserGrows] = on }
 

@@ -580,6 +580,10 @@ internal class ToolbarState(
     /** What the eraser takes and the lasso picks up. */
     val eraserFilter: TargetFilter, val onEraserFilter: (TargetFilter) -> Unit,
     val lassoFilter: TargetFilter, val onLassoFilter: (TargetFilter) -> Unit,
+    /** The lasso picks everything it touches. */
+    val lassoTouch: Boolean, val onLassoTouch: (Boolean) -> Unit,
+    /** Two quick taps on a tool ([onToolSettings]) open its settings card; [settingsFor] is the tool until the card is there. */
+    val settingsFor: ToolId?, val onSettingsShown: () -> Unit, val onToolSettings: (ToolId) -> Unit,
     /** App settings shown on the pen and eraser cards (also in the notebook's Settings panel). */
     val scribbleToErase: Boolean, val onScribbleToErase: (Boolean) -> Unit,
     /** How much the pen in use follows pressure (see [io.github.parthkinkar.openink.canvas.PenPressure]). */
@@ -596,6 +600,7 @@ internal class ToolbarState(
     val clearLabel: String, val onClear: () -> Unit,
     val selectMode: SelectMode, val onSelectMode: (SelectMode) -> Unit,
     val shapeKind: ShapeKind, val onShapeKind: (ShapeKind) -> Unit,
+    val shapeLineStyle: LineStyle, val onShapeLineStyle: (LineStyle) -> Unit,
     val textStyle: TextStyleChoice, val onTextStyle: (TextStyleChoice) -> Unit,
     /** Checkbox lines for the text box being typed in (null when none is open). */
     val onTextChecklist: (() -> Unit)? = null, val textChecklist: Boolean = false,
@@ -643,6 +648,7 @@ internal fun Toolbar(
     toolHover: HoverOpen<Tool>? = null,
 ) = with(state) {
     val c = Oi.colors
+    val taps = remember { DoubleTap() }
     val area = if (toolHover == null) Modifier else Modifier.penHover(onOver = { toolHover.enter(HoverArea.BAR) }, onLeft = { toolHover.leave(HoverArea.BAR) })
     FloatingBar(dock = true, area) {
         BarLine(vertical, dock = true) {
@@ -661,9 +667,10 @@ internal fun Toolbar(
                     ToolId.CLIPBOARD -> {
                         var open by remember { mutableStateOf(false) }
                         Box {
-                            ToolButton(id.label, selected = open, onClick = { open = !open }) { outline -> ToolGlyph(id, outline) }
+                            ToolButton(id.label, selected = open, onClick = { taps.isSecond(id); open = !open }) { outline -> ToolGlyph(id, outline) }
                             if (open) {
-                                ToolSettingsPopup("Clipboard", Sym.ContentPaste, vertical, onDismiss = { open = false }) {
+                                // The second of two quick taps on the button lands beside the card: that doesn't close it.
+                                ToolSettingsPopup("Clipboard", Sym.ContentPaste, vertical, onDismiss = { if (!taps.isSecond(id)) open = false }) {
                                     ClipboardCardContent(
                                         clipEntries, clipThumb,
                                         onPaste = { open = false; onClipPaste(it) },
@@ -676,9 +683,9 @@ internal fun Toolbar(
                     ToolId.IMAGE -> {
                         var open by remember { mutableStateOf(false) }
                         Box {
-                            ToolButton(id.label, selected = open, onClick = { open = !open }) { outline -> ToolGlyph(id, outline) }
+                            ToolButton(id.label, selected = open, onClick = { taps.isSecond(id); open = !open }) { outline -> ToolGlyph(id, outline) }
                             if (open) {
-                                ToolSettingsPopup("Insert image", Sym.AddPhotoAlternate, vertical, onDismiss = { open = false }) {
+                                ToolSettingsPopup("Insert image", Sym.AddPhotoAlternate, vertical, onDismiss = { if (!taps.isSecond(id)) open = false }) {
                                     ImageCardContent(
                                         canPaste = remember { canPasteImage() },
                                         onChoose = { open = false; onInsertImage() },
@@ -688,9 +695,10 @@ internal fun Toolbar(
                             }
                         }
                     }
-                    ToolId.ELEMENTS -> ToolButton(id.label, selected = elementsOpen, onClick = onElements) { outline -> ToolGlyph(id, outline) }
+                    ToolId.ELEMENTS -> ToolButton(id.label, selected = elementsOpen, onClick = { if (!taps.isSecond(id)) onElements() }) { outline -> ToolGlyph(id, outline) }
                     // An add-on, not a tool: it's shown or put away, whatever the tool.
                     ToolId.RULER -> ToolButton(id.label, selected = ruler.on, onClick = {
+                        if (taps.isSecond(id)) { onToolSettings(id); return@ToolButton }
                         onRuler(ruler.copy(on = !ruler.on))
                         if (!ruler.on) onRulerBar(true)
                     }) { outline -> ToolGlyph(id, outline) }
@@ -700,7 +708,10 @@ internal fun Toolbar(
                         // With the eraser hidden from the toolbar, the current tool's button shows it.
                         val selected = if (penErasing && eraser) id == ToolId.ERASER else current
                         ToolButton(
-                            id.label, selected, onClick = { if (mode != null) onTool(mode) },
+                            id.label, selected, onClick = {
+                                val second = taps.isSecond(id)
+                                if (mode != null) { onTool(mode); if (second) onToolSettings(id) }
+                            },
                             peeked = mode != null && toolHover?.shown == mode,
                             // Without its name, which would lie over the settings.
                             showName = toolHover == null,
@@ -728,6 +739,22 @@ internal fun Toolbar(
             }
         }
     }
+}
+
+/** Tells the second of two quick taps on the same tool. The first one isn't held up: it picks the tool at once. */
+internal class DoubleTap(private val now: () -> Long = android.os.SystemClock::uptimeMillis) {
+    private var tool: ToolId? = null
+    private var at = 0L
+
+    fun isSecond(id: ToolId): Boolean {
+        val t = now()
+        val second = id == tool && t - at <= WITHIN_MS
+        tool = if (second) null else id // a third tap starts anew
+        at = t
+        return second
+    }
+
+    private companion object { const val WITHIN_MS = 400L }
 }
 
 /** A small patterned tape strip, not an eye/visibility icon. */
@@ -763,7 +790,7 @@ private fun ToolbarState.ToolGlyph(id: ToolId, outline: Color) {
     when (id) {
         ToolId.PEN -> PenTypeIcon(penType, outline, color.inkAt(night))
         ToolId.HIGHLIGHTER -> HighlighterIcon(outline, color.inkAt(night))
-        ToolId.ERASER -> FilterDot(eraserFilter != TargetFilter.ERASER_DEFAULT, warn = eraserFilter.mask and TargetFilter.PROTECTED.mask != 0) {
+        ToolId.ERASER -> FilterDot(eraserFilter != TargetFilter.ERASER_START && eraserFilter != TargetFilter.ERASER_DEFAULT, warn = eraserFilter.mask and TargetFilter.PROTECTED.mask != 0) {
             EraserIcon(outline, accent = Color(0xFFF08CA0))
         }
         ToolId.LASSO -> FilterDot(!lassoFilter.isAll, warn = false) { LassoIcon(outline) }
@@ -850,6 +877,7 @@ private fun RoundBarButton(label: String, onClick: () -> Unit, icon: @Composable
 @Composable
 private fun RulerOptions(state: ToolbarState, vertical: Boolean) = with(state) {
     var card by remember { mutableStateOf(false) }
+    LaunchedEffect(settingsFor) { if (settingsFor == ToolId.RULER) { card = true; onSettingsShown() } }
     FloatingBar {
         BarLine(vertical) {
             RulerKind.entries.forEach { k ->
@@ -872,6 +900,8 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
     var pickingColor by remember { mutableStateOf(false) }
     // The tool's settings card (⚙ at the end of the bar); closed when the tool changes.
     var card by remember(tool) { mutableStateOf(false) }
+    // Or by two quick taps on the tool.
+    LaunchedEffect(settingsFor, tool) { if (settingsFor != null && settingsFor.canvasTool() == tool) { card = true; onSettingsShown() } }
     val current = if (tool == Tool.TEXT) textColor else color
     val pick = if (tool == Tool.TEXT) onTextColor else onColor
 
@@ -952,6 +982,9 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
                     BarDivider(vertical)
                     EraserSize.entries.forEach { s -> EraserSizeButton(s, selected = s == eraserSize) { onEraserSize(s) } }
                     BarDivider(vertical)
+                    BarSymChoice(Sym.InkPen, "Ink only", eraserFilter == TargetFilter.INK_ONLY, { onEraserFilter(eraserFilter.eraserMode(TargetFilter.INK_ONLY)) })
+                    BarSymChoice(Sym.InkHighlighter, "Highlighter only", eraserFilter == TargetFilter.HIGHLIGHTER_ONLY, { onEraserFilter(eraserFilter.eraserMode(TargetFilter.HIGHLIGHTER_ONLY)) })
+                    BarDivider(vertical)
                     tune("Eraser", Sym.InkEraser) {
                         EraserCardContent(eraserMode, onEraserMode, eraserSize, onEraserSize, eraserGrows, onEraserGrows, eraserBackToPen, onEraserBackToPen, eraserFilter, onEraserFilter, clearLabel, onClear)
                     }
@@ -961,6 +994,8 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
                         listOf(if (vertical) "Free" else "Freehand", if (vertical) "Rect" else "Rectangle"),
                         if (selectMode == SelectMode.FREEHAND) 0 else 1, vertical,
                     ) { onSelectMode(if (it == 0) SelectMode.FREEHAND else SelectMode.RECTANGLE) }
+                    BarDivider(vertical)
+                    BarSymChoice(Sym.TouchApp, "Select on touch", lassoTouch, { onLassoTouch(!lassoTouch) })
                     BarDivider(vertical)
                     BarPill(if (vertical) null else "Paste", Sym.ContentPaste, "Paste", enabled = canPaste, onClick = onPaste)
                     BarDivider(vertical)
@@ -975,7 +1010,7 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
                                 }
                             } else {
                                 ToolSettingsPopup("Lasso select", Sym.LassoSelect, vertical, onDismiss = { card = false }) {
-                                    LassoCardContent(selectMode, onSelectMode, lassoFilter, onLassoFilter, canPaste, onPaste = { card = false; onPaste() }, onOpenClipboard = { history = true })
+                                    LassoCardContent(selectMode, onSelectMode, lassoTouch, onLassoTouch, lassoFilter, onLassoFilter, canPaste, onPaste = { card = false; onPaste() }, onOpenClipboard = { history = true })
                                 }
                             }
                         }
@@ -992,7 +1027,10 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
                     WidthDots(WidthKind.SHAPE, widths.getValue(WidthKind.SHAPE), vertical) { onWidths(WidthKind.SHAPE, it) }
                     BarDivider(vertical)
                     tune("Shapes", Sym.Category) {
-                        ShapesCardContent(shapeKind, onShapeKind, color, night, palette, paletteId, onColor, widths.getValue(WidthKind.SHAPE)) { onWidths(WidthKind.SHAPE, it) }
+                        ShapesCardContent(
+                            shapeKind, onShapeKind, color, night, palette, paletteId, onColor, widths.getValue(WidthKind.SHAPE), { onWidths(WidthKind.SHAPE, it) },
+                            shapeLineStyle, onShapeLineStyle,
+                        )
                     }
                 }
                 Tool.TEXT -> {

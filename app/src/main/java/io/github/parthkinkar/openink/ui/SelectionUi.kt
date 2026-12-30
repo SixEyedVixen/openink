@@ -161,6 +161,8 @@ fun SelectionActionBar(
     onKeep: (() -> Unit)? = null,
     /** Set when the selection is one table: switch to the table's own selection. */
     onTable: (() -> Unit)? = null,
+    /** Set when the selection is one shape: switch to changing it by its dots. */
+    onShape: (() -> Unit)? = null,
 ) {
     // One slider pill at a time, just above the bar; the selection changes live while sliding and
     // the whole slide is one undo step.
@@ -339,6 +341,7 @@ fun SelectionActionBar(
                 ContextSymButton(Sym.BorderOuter, "Outer border", selected = slider == BarSlider.OUTER) { toggleSlider(BarSlider.OUTER) }
                 ContextSymButton(Sym.TableChart, "Select rows, columns and cells") { closeSlider(); onTable() }
             }
+            if (onShape != null) ContextSymButton(Sym.Category, "Edit shape") { closeSlider(); onShape() }
             ContextGroup("Turn", Sym.RotateRight, listOf(
                 GroupAction("Rotate", Sym.RotateRight, active = slider == BarSlider.ROTATE) { toggleSlider(BarSlider.ROTATE) },
                 GroupAction("Flip horizontally", Sym.SwapHoriz) { closeSlider(); surface.flipSelection(horizontal = true) },

@@ -95,7 +95,8 @@ object Eraser {
         return hypot(px - (ax + t * dx), py - (ay + t * dy))
     }
 
-    private fun segmentToSegment(
+    /** Shortest distance between two segments; 0 if they cross. */
+    internal fun segmentToSegment(
         p1x: Float, p1y: Float, p2x: Float, p2y: Float,
         q1x: Float, q1y: Float, q2x: Float, q2y: Float,
     ): Float {
@@ -154,7 +155,7 @@ object ObjectEraser {
                 when (e.shape) {
                     io.github.parthkinkar.openink.model.ShapeKind.LINE,
                     io.github.parthkinkar.openink.model.ShapeKind.ARROW -> segDist(p, -hw, 0f, hw, 0f) <= reach
-                    io.github.parthkinkar.openink.model.ShapeKind.RECTANGLE ->
+                    io.github.parthkinkar.openink.model.ShapeKind.RECTANGLE -> if (e.cornerRadius > 0f) onOutline(e, p, reach) else
                         segDist(p, -hw, -hh, hw, -hh) <= reach || segDist(p, hw, -hh, hw, hh) <= reach ||
                             segDist(p, hw, hh, -hw, hh) <= reach || segDist(p, -hw, hh, -hw, -hh) <= reach
                     io.github.parthkinkar.openink.model.ShapeKind.ELLIPSE -> {
@@ -166,15 +167,17 @@ object ObjectEraser {
                                 (hw * kotlin.math.cos(t1)).toFloat(), (hh * kotlin.math.sin(t1)).toFloat()) <= reach
                         }
                     }
-                    else -> ShapeOutlines.of(e).any { o ->
-                        o.parts.any { part -> (0 until part.size - 1).any { i -> segDist(p, part[i].x, part[i].y, part[i + 1].x, part[i + 1].y) <= reach } }
-                    }
+                    else -> onOutline(e, p, reach)
                 }
             }
             is io.github.parthkinkar.openink.model.LinkMarkElement ->
-                segDist(p, e.circleX, e.circleY, e.circleX, e.circleY) <= r + e.markSize / 2
+                segDist(p, e.circleX, e.circleY, e.circleX, e.circleY) <= r + LinkMarks.radius(e)
             else -> false
         }
+    }
+
+    private fun onOutline(e: io.github.parthkinkar.openink.model.ShapeElement, p: FloatArray, reach: Float) = ShapeOutlines.of(e).any { o ->
+        o.parts.any { part -> (0 until part.size - 1).any { i -> segDist(p, part[i].x, part[i].y, part[i + 1].x, part[i + 1].y) <= reach } }
     }
 
     /** The swipe passes within the rectangle |x| ≤ hw, |y| ≤ hh. */

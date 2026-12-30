@@ -70,7 +70,8 @@ object CellInk {
 
     /**
      * The cell a stroke with these points was written in: the one most of it lies in, else the one it
-     * starts in. Null when most of it lies outside the table, or it only passes through.
+     * starts in. Null when most of it lies outside the table, or it only passes through. Joined cells
+     * count as one; the ink then belongs to the one of them that has most of it.
      */
     fun cellFor(t: TableElement, xs: FloatArray, ys: FloatArray): Pair<Int, Int>? {
         if (xs.isEmpty()) return null
@@ -87,7 +88,13 @@ object CellInk {
         }
         if (inside * 2 <= xs.size) return null
         val most = counts.indices.maxByOrNull { counts[it] } ?: return null
-        return if (counts[most] * 2 > xs.size) most / t.cols to most % t.cols else first
+        if (counts[most] * 2 > xs.size) return most / t.cols to most % t.cols
+        // Written across joined cells?
+        for (m in t.merges) {
+            val block = counts.indices.filter { m.covers(it / t.cols, it % t.cols) }
+            if (block.sumOf { counts[it] } * 2 > xs.size) return block.maxBy { counts[it] }.let { it / t.cols to it % t.cols }
+        }
+        return first
     }
 
     /** Whether changing [old] into [new] took the anchor's row or column away. */
@@ -114,6 +121,22 @@ object CellInk {
     fun follow(old: TableElement, new: TableElement): InkMove {
         val s = if (old.width > 0f) new.width / old.width else 1f
         return between(old.cx, old.cy, new.cx, new.cy, s, new.rotation - old.rotation)
+    }
+
+    /**
+     * For a table flipped from [old] to [new]: the middle of the anchor's cell before and after. Its
+     * ink is mirrored about the first and moved to the second. Null if there's no such cell.
+     */
+    fun flipped(old: TableElement, new: TableElement, anchor: CellAnchor): Pair<Pair<Float, Float>, Pair<Float, Float>>? {
+        val from = cellOf(old, anchor) ?: return null
+        val to = cellOf(new, anchor) ?: return null
+        return middle(old, from) to middle(new, to)
+    }
+
+    private fun middle(t: TableElement, cell: Pair<Int, Int>): Pair<Float, Float> {
+        val (ax, ay) = corner(t, cell)
+        val (bx, by) = corner(t, cell.first + 1 to cell.second + 1)
+        return (ax + bx) / 2 to (ay + by) / 2
     }
 
     private fun corner(t: TableElement, cell: Pair<Int, Int>): Pair<Float, Float> {

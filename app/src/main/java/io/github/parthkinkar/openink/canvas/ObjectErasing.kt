@@ -25,7 +25,8 @@ object ObjectErasing {
     fun shapeAsInk(e: ShapeElement): List<Stroke> {
         val hw = e.width / 2
         val hh = e.height / 2
-        val outlines: List<List<Pair<Float, Float>>> = when (e.shape) {
+        val rounded = e.shape == ShapeKind.RECTANGLE && e.cornerRadius > 0f
+        val outlines: List<List<Pair<Float, Float>>> = if (rounded) emptyList() else when (e.shape) {
             // Straight parts are separate strokes: Ink smooths a stroke's sharp turns, which would
             // round the corners.
             ShapeKind.LINE -> listOf(listOf(-hw to 0f, hw to 0f))
@@ -43,8 +44,8 @@ object ObjectErasing {
             else -> emptyList()
         }
         val style = LineStyle.entries.firstOrNull { it.name == e.lineStyle } ?: LineStyle.SOLID
-        val lines = outlines.map { it to style } + when (e.shape) {
-            ShapeKind.LINE, ShapeKind.ARROW, ShapeKind.RECTANGLE, ShapeKind.ELLIPSE -> emptyList()
+        val lines = outlines.map { it to style } + when {
+            outlines.isNotEmpty() -> emptyList()
             else -> ShapeOutlines.of(e).flatMap { o -> o.parts.map { part -> part.map { it.x to it.y } to if (o.hidden) LineStyle.DASHED else style } }
         }
         val brushes = lines.map { it.second }.distinct().associateWith { Brushes.shapeBrush(e.strokeArgb, e.strokeWidth, it) }

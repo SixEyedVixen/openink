@@ -19,7 +19,7 @@ class TargetFilterTest {
     private val tick = TaskMarkElement("d", 50f, 50f, 20f, 20f, 0f, "task", 12f)
     private val sheet = PdfPageElement("f", 50f, 50f, 40f, 40f, 0f, "a.pdf", 0)
 
-    @Test fun eraserStartsWithoutTheRiskyKinds() {
+    @Test fun usualEraserLeavesTheRiskyKinds() {
         val f = TargetFilter.ERASER_DEFAULT
         for (e in listOf(text, shape, tape, badge)) assertTrue(e.id, f.erases(e))
         for (e in listOf(picture, table, note)) assertFalse(e.id, f.erases(e))
@@ -40,6 +40,32 @@ class TargetFilterTest {
         assertFalse(f.allowsInk(highlighter = false))
         assertFalse(f.allInk)
         for (e in listOf(text, shape, tape, badge, picture, table, note)) assertFalse(e.id, f.erases(e))
+    }
+
+    @Test fun eraserStartsWithInkOnly() {
+        val f = TargetFilter.ERASER_START
+        assertEquals(TargetFilter.INK_ONLY, f)
+        assertTrue(f.allInk)
+        for (e in listOf(text, shape, tape, badge, picture, table, note)) assertFalse(e.id, f.erases(e))
+    }
+
+    @Test fun eraserModesSwitchOnAndOff() {
+        val ink = TargetFilter.INK_ONLY
+        val marker = TargetFilter.HIGHLIGHTER_ONLY
+        assertEquals(TargetFilter.ERASER_DEFAULT, ink.eraserMode(ink))
+        assertEquals(ink, TargetFilter.ERASER_DEFAULT.eraserMode(ink))
+        assertEquals(marker, ink.eraserMode(marker))
+        assertEquals(TargetFilter.ERASER_DEFAULT, marker.eraserMode(marker))
+    }
+
+    @Test fun savedEraserChoiceIsKeptButTheOldStartIsNot() {
+        val usual = TargetFilter.ERASER_DEFAULT
+        val own = usual.toggled(TargetType.TABLES)
+        assertEquals(TargetFilter.INK_ONLY, TargetFilter.savedEraser(null, inkOnlyKnown = false))
+        assertEquals(TargetFilter.INK_ONLY, TargetFilter.savedEraser(usual, inkOnlyKnown = false))
+        assertEquals(own, TargetFilter.savedEraser(own, inkOnlyKnown = false))
+        // Switched off on purpose: stays off after a restart.
+        assertEquals(usual, TargetFilter.savedEraser(usual, inkOnlyKnown = true))
     }
 
     @Test fun lassoPresetsPickOneKind() {

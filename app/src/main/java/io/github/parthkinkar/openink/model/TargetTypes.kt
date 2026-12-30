@@ -57,6 +57,9 @@ value class TargetFilter(val mask: Int) {
     fun with(type: TargetType, on: Boolean) = TargetFilter(if (on) mask or type.bit else mask and type.bit.inv())
     fun toggled(type: TargetType) = with(type, type !in this)
 
+    /** Tapping the eraser mode [mode]: on, or back to the usual kinds if it was on. */
+    fun eraserMode(mode: TargetFilter) = if (this == mode) ERASER_DEFAULT else mode
+
     /** The names of what's on and off, for the saved settings. */
     fun toMap(): Map<String, Boolean> = TargetType.entries.associate { it.name to (it in this) }
 
@@ -64,6 +67,7 @@ value class TargetFilter(val mask: Int) {
         val ALL = only(*TargetType.entries.toTypedArray())
         /** What the eraser needs a deliberate "yes" for. */
         val PROTECTED = only(TargetType.TABLES, TargetType.PICTURES, TargetType.STICKY_NOTES)
+        /** What the eraser takes while no "only" mode is on. */
         val ERASER_DEFAULT = TargetFilter(ALL.mask and PROTECTED.mask.inv())
         val LASSO_DEFAULT = ALL
 
@@ -73,10 +77,20 @@ value class TargetFilter(val mask: Int) {
         fun read(default: TargetFilter, saved: (String) -> Boolean?): TargetFilter =
             TargetType.entries.fold(default) { f, t -> f.with(t, saved(t.name) ?: (t in default)) }
 
-        val ERASER_PRESETS = listOf(
-            "Highlighter only" to only(TargetType.HIGHLIGHTER),
-            "Ink only" to only(TargetType.HANDWRITING, TargetType.HIGHLIGHTER),
-        )
+        /** Pen and highlighter ink, no objects. */
+        val INK_ONLY = only(TargetType.HANDWRITING, TargetType.HIGHLIGHTER)
+        val HIGHLIGHTER_ONLY = only(TargetType.HIGHLIGHTER)
+        /** The eraser as the app starts with it; switching the mode off gives [ERASER_DEFAULT]. */
+        val ERASER_START = INK_ONLY
+        val ERASER_PRESETS = listOf("Ink only" to INK_ONLY, "Highlighter only" to HIGHLIGHTER_ONLY)
+
+        /**
+         * The eraser's saved choice. [inkOnlyKnown] is false for one saved before "Ink only" was the
+         * start: the old start in it was never chosen, so it becomes the new one.
+         */
+        fun savedEraser(saved: TargetFilter?, inkOnlyKnown: Boolean) =
+            if (saved == null || (!inkOnlyKnown && saved == ERASER_DEFAULT)) ERASER_START else saved
+
         val LASSO_PRESETS = listOf(
             "Handwriting" to only(TargetType.HANDWRITING),
             "Highlighter" to only(TargetType.HIGHLIGHTER),

@@ -360,8 +360,9 @@ object ElementPainter {
         val fill = e.fillArgb?.let { c -> Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c } }
         when (e.shape) {
             ShapeKind.RECTANGLE -> {
-                fill?.let { canvas.drawRect(box, it) }
-                canvas.drawRect(box, stroke)
+                val r = e.cornerRadius.coerceIn(0f, minOf(e.width, e.height) / 2)
+                fill?.let { canvas.drawRoundRect(box, r, r, it) }
+                if (r > 0f) canvas.drawRoundRect(box, r, r, stroke) else canvas.drawRect(box, stroke)
             }
             ShapeKind.ELLIPSE -> {
                 fill?.let { canvas.drawOval(box, it) }

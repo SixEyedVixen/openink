@@ -159,13 +159,26 @@ class ElementLibrary(private val root: File, private val now: () -> Long = Syste
 
     // ---- The list ----------------------------------------------------------------------------
 
-    fun setFavourite(id: String, on: Boolean) = change { it.used(id) { u -> u.copy(favourite = on) } }
+    fun setFavourite(id: String, on: Boolean) = change { it.used(id) { u -> u.copy(favourite = on) }.copy(rev = it.rev + 1) }
+    /** Puts [id] where [target] is in its pack; null = at the front. */
+    fun place(id: String, target: String?) = change { it.placed(id, target) }
     fun markUsed(id: String) = change { it.used(id) { u -> u.copy(count = u.count + 1, at = now()) } }
     fun rename(id: String, name: String) = change { it.edit(id) { i -> i.copy(name = LibraryIndex.cleanName(name, i.name), changedAt = now()) } }
     fun setTags(id: String, tags: List<String>) = change { it.edit(id) { i -> i.copy(tags = tags, changedAt = now()) } }
-    fun move(id: String, pack: String) = change { s -> if (s.packs.none { it.id == pack }) s else s.edit(id) { it.copy(pack = pack, changedAt = now()) } }
+    fun move(id: String, pack: String) = change { s -> if (s.packs.none { it.id == pack }) s else s.edit(id) { if (it.pack == pack) it else it.copy(pack = pack, changedAt = now(), use = it.use.copy(place = null)) } }
 
+    /** An editable copy of one of the app's own items in the user's [pack]. */
+    fun copyBuiltIn(id: String, pack: String, thumb: ((OutputStream) -> Unit)?): LibraryItem? {
+        val item = _state.value.item(id) ?: return null
+        return addSelection(emptyList(), BuiltInElements.elements(id) ?: return null, null, item.width, item.height, item.name, pack, item.tags, thumb)
+    }
+
+    /** Brings back the app's own items that were deleted. */
+    fun showAllBuiltIn() = change { s -> s.copy(builtInUse = s.builtInUse.mapValues { it.value.copy(hidden = false) }, rev = s.rev + 1) }
+
+    /** One of the app's own is only hidden ([showAllBuiltIn]). */
     fun delete(id: String) {
+        if (id.startsWith(LibraryItem.BUILT_IN)) { change { it.used(id) { u -> u.copy(hidden = true) }.copy(rev = it.rev + 1) }; return }
         change { s -> s.copy(items = s.items.filter { it.id != id }, rev = s.rev + 1) }
         cleanUp()
     }
@@ -193,7 +206,7 @@ class ElementLibrary(private val root: File, private val now: () -> Long = Syste
     fun exportPack(id: String, to: OutputStream) {
         val s = _state.value
         val pack = s.packs.firstOrNull { it.id == id } ?: throw IOException("The pack is gone")
-        val items = s.items.filter { it.pack == id }
+        val items = s.shown(id) // in the user's order, which is the one it's brought in with
         ZipOutputStream(to).use { zip ->
             fun put(name: String, write: (OutputStream) -> Unit) { zip.putNextEntry(ZipEntry(name)); write(zip); zip.closeEntry() }
             fun put(name: String, file: File) = put(name) { out -> file.inputStream().use { it.copyTo(out) } }
@@ -244,9 +257,10 @@ class ElementLibrary(private val root: File, private val now: () -> Long = Syste
             if (info.optInt("openinkPack") > PACK_FORMAT) throw IOException("This pack is from a newer version of Openink")
             val list = info.optJSONArray("items") ?: JSONArray()
             val pack = LibraryPack(newId(), _state.value.freePackName(LibraryIndex.cleanName(info.optString("name"), "Imported pack")), now())
+            val at = now()
             val items = (0 until list.length()).mapNotNull { i ->
                 val item = list.optJSONObject(i)?.let(LibraryIndex::item) ?: return@mapNotNull null
-                runCatching { bringIn(item, incoming, pack.id, order = i) }.getOrNull()
+                runCatching { bringIn(item, incoming, pack.id, createdAt = at - i) }.getOrNull()
             }
             if (items.isEmpty() && list.length() > 0) throw IOException("Nothing in this pack could be read")
             change { it.copy(packs = it.packs + pack, items = it.items + items, rev = it.rev + 1) }
@@ -257,7 +271,7 @@ class ElementLibrary(private val root: File, private val now: () -> Long = Syste
         }
     }
 
-    private fun bringIn(item: LibraryItem, incoming: File, pack: String, order: Int): LibraryItem? {
+    private fun bringIn(item: LibraryItem, incoming: File, pack: String, createdAt: Long): LibraryItem? {
         val names = item.files.associateWith { f -> File(incoming, "assets/$f").takeIf { it.isFile }?.let(::keep) ?: return null }
         val id = newId()
         if (item.kind == LibraryKind.GROUP) {
@@ -269,7 +283,7 @@ class ElementLibrary(private val root: File, private val now: () -> Long = Syste
             from.copyRecursively(dir, overwrite = true)
             writeAtomically(File(dir, OBJECTS)) { it.write(ElementCodec.encode(elements).toByteArray()) }
         } else if (names.size != 1) return null
-        return item.copy(id = id, pack = pack, files = names.values.distinct(), createdAt = now() - order, changedAt = now(), use = LibraryUse())
+        return item.copy(id = id, pack = pack, files = names.values.distinct(), createdAt = createdAt, changedAt = now(), use = LibraryUse())
     }
 
     // ---- Backup ------------------------------------------------------------------------------

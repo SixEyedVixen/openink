@@ -240,11 +240,69 @@ class ElementLibraryTest {
         }
         for (p in BuiltInElements.packs) assertTrue(items.any { it.pack == p.id })
         assertTrue(items.any { i -> BuiltInElements.elements(i.id)!!.any { it is TableElement } } && items.any { i -> BuiltInElements.elements(i.id)!!.any { it is TextElement } })
-        // They can't be changed or deleted, only used and starred.
+        // They can't be changed, only used and starred.
         val a = library()
-        a.rename(items[0].id, "x"); a.delete(items[0].id)
+        a.rename(items[0].id, "x")
         assertEquals(items, a.state.value.shown(LibraryIndex.BUILT_IN))
         assertEquals(1, a.read(items.first { it.name == "Star badge" }.id)!!.elements.size)
+    }
+
+    @Test fun elementsOfAPackCanBeRearranged() {
+        val a = library()
+        val p = a.addPack("P").id
+        val ids = (1..4).associateWith { a.group(p, "n$it")!!.id }
+        fun names(l: ElementLibrary = a) = l.state.value.shown(p).map { it.name }
+        assertEquals("newest first, until they're moved", listOf("n4", "n3", "n2", "n1"), names())
+        a.place(ids[1]!!, ids[4]!!)
+        assertEquals("forwards, onto the first", listOf("n1", "n4", "n3", "n2"), names())
+        a.place(ids[1]!!, ids[3]!!)
+        assertEquals("backwards, onto the third", listOf("n4", "n3", "n1", "n2"), names())
+        a.place(ids[2]!!, null)
+        assertEquals("to the front", listOf("n2", "n4", "n3", "n1"), names())
+        a.place(ids[2]!!, ids[2]!!); a.place(ids[2]!!, "gone")
+        assertEquals(listOf("n2", "n4", "n3", "n1"), names())
+        assertEquals("kept over a restart", names(), names(library()))
+        a.group(p, "new")
+        assertEquals("a new one is at the front", listOf("new", "n2", "n4", "n3", "n1"), names())
+        val q = a.addPack("Q").id
+        a.move(ids[3]!!, q)
+        assertNull(a.state.value.item(ids[3]!!)!!.use.place)
+        assertEquals(listOf("new", "n2", "n4", "n1"), names())
+        // A pack goes through a file in that order.
+        val zip = ByteArrayOutputStream().also { a.exportPack(p, it) }.toByteArray()
+        val b = library("b")
+        assertEquals(names(), b.state.value.let { _ -> val got = b.importPack(ByteArrayInputStream(zip)); b.state.value.shown(got.pack.id).map { it.name } })
+    }
+
+    @Test fun builtInElementsCanBeMovedCopiedAndDeleted() {
+        val a = library()
+        fun shown() = a.state.value.shown(LibraryIndex.BUILT_IN).map { it.id }
+        val all = shown()
+        val pack = BuiltInElements.items[0].pack
+        val (one, two) = BuiltInElements.items.filter { it.pack == pack }.map { it.id }
+        a.place(two, one)
+        assertEquals(listOf(two, one) + all.drop(2), shown())
+        val other = BuiltInElements.items.first { it.pack != pack }.id
+        a.place(one, other)
+        assertEquals("only within its group", listOf(two, one) + all.drop(2), shown())
+
+        a.setFavourite(one, true)
+        a.delete(one)
+        assertFalse(one in shown())
+        assertTrue(a.state.value.shown(LibraryIndex.FAVOURITES).isEmpty())
+        assertFalse(a.state.value.shown("", BuiltInElements.items[0].name).any { it.id == one })
+        assertEquals(1, library().state.value.hiddenCount)
+        a.showAllBuiltIn()
+        assertEquals(listOf(two, one) + all.drop(2), shown())
+        assertTrue("still a favourite", a.state.value.item(one)!!.use.favourite)
+
+        val p = a.addPack("Mine").id
+        val copy = a.copyBuiltIn(one, p) { it.write(7) }!!
+        assertFalse(copy.builtIn)
+        assertEquals(listOf(copy), a.state.value.shown(p))
+        assertEquals(a.read(one)!!.elements.size, a.read(copy.id)!!.elements.size)
+        a.rename(copy.id, "Mine now")
+        assertEquals("Mine now", a.state.value.item(copy.id)!!.name)
     }
 
     @Test fun packNamesStayApart() {

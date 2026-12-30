@@ -37,6 +37,9 @@ object NightMode {
     /** The area around pages in night mode, when the app itself is in light mode. */
     const val DESK = 0xFF2B2D32.toInt()
 
+    /** The same with [blackPaper]; the thin line around each page still shows where it ends. */
+    const val BLACK_DESK = 0xFF000000.toInt()
+
     /** Pure black paper instead of dark grey (a setting; the open notebook's view sets it). */
     @Volatile var blackPaper = false
 
@@ -175,8 +178,8 @@ object NightMode {
             e.copy(
                 borderArgb = on(e.borderArgb, e.fillArgb), textArgb = on(e.textArgb, e.fillArgb), fillArgb = e.fillArgb?.let(::fill),
                 cells = e.cells.map { c ->
-                    if (c.fillArgb == null && c.textArgb == null) c
-                    else c.copy(fillArgb = c.fillArgb?.let(::fill), textArgb = on(c.textArgb ?: e.textArgb, c.fillArgb ?: e.fillArgb))
+                    if (c.fillArgb == null && c.textArgb == null && c.borderArgb == null) c
+                    else c.copy(fillArgb = c.fillArgb?.let(::fill), textArgb = on(c.textArgb ?: e.textArgb, c.fillArgb ?: e.fillArgb), borderArgb = c.borderArgb?.let { on(it, e.fillArgb) })
                 },
             )
         }

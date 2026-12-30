@@ -12,6 +12,7 @@ import io.github.parthkinkar.openink.model.PassageLink
 import io.github.parthkinkar.openink.model.StickyElement
 import io.github.parthkinkar.openink.model.TableCell
 import io.github.parthkinkar.openink.model.TableElement
+import io.github.parthkinkar.openink.model.TableMerge
 import io.github.parthkinkar.openink.model.TextElement
 import org.json.JSONArray
 import org.json.JSONObject
@@ -59,6 +60,7 @@ object ElementCodec {
                 .apply {
                     if (e.points.isNotEmpty()) put("points", JSONArray(e.points.map { it.toDouble() }))
                     if (e.mirrored) put("mirrored", true)
+                    if (e.cornerRadius > 0f) put("cornerRadius", e.cornerRadius.toDouble())
                 }
             is StickyElement -> o.put("type", "sticky").put("text", e.text)
                 .put("fontSize", e.fontSize.toDouble()).put("color", e.textArgb).put("fill", e.fillArgb)
@@ -79,7 +81,10 @@ object ElementCodec {
                     JSONObject().put("t", c.text).put("fill", c.fillArgb ?: JSONObject.NULL).put("color", c.textArgb ?: JSONObject.NULL)
                         .put("bold", c.bold).put("align", c.align)
                         .put("size", c.fontSize?.toDouble() ?: JSONObject.NULL).put("font", c.font ?: JSONObject.NULL)
-                        .put("italic", c.italic).put("underline", c.underline).put("strike", c.strike)
+                        .put("italic", c.italic).put("underline", c.underline).put("strike", c.strike).apply {
+                            c.borderArgb?.let { put("lineColor", it) }
+                            c.borderWidth?.let { put("line", it.toDouble()) }
+                        }
                 }))
                 .put("headerRow", e.headerRow).put("headerColumn", e.headerColumn)
                 .put("border", e.borderWidth.toDouble()).put("borderColor", e.borderArgb).put("outer", e.outerBorderWidth.toDouble())
@@ -88,6 +93,7 @@ object ElementCodec {
                 .apply {
                     if (e.rowIds.size == e.rows) put("rowIds", JSONArray(e.rowIds))
                     if (e.colIds.size == e.cols) put("colIds", JSONArray(e.colIds))
+                    if (e.merges.isNotEmpty()) put("merges", JSONArray(e.merges.map { JSONArray(listOf(it.row, it.col, it.rows, it.cols)) }))
                 }
             is PdfPageElement -> o.put("type", "pdfPage").put("asset", e.asset).put("page", e.pageIndex)
             is io.github.parthkinkar.openink.model.TaskMarkElement -> o.put("type", "taskMark").put("task", e.taskId).put("mark", e.markSize.toDouble())
@@ -95,6 +101,7 @@ object ElementCodec {
                 e.targetY?.let { put("targetY", it.toDouble()) }
                 e.targetX?.let { put("targetX", it.toDouble()) }
                 e.targetZoom?.let { put("targetZoom", it.toDouble()) }
+                e.room?.let { put("room", it.toDouble()) }
                 e.url?.let { put("url", it) }
                 if (e.members.isNotEmpty()) put("members", JSONArray(e.members))
             }
@@ -106,6 +113,17 @@ object ElementCodec {
     private fun names(a: JSONArray?, count: Int): List<String> {
         if (a == null || a.length() != count) return emptyList()
         return List(count) { a.optString(it) }.takeIf { it.distinct().size == count && "" !in it }.orEmpty()
+    }
+
+    /** Joined cells; damaged or overlapping ones are left out. */
+    private fun merges(a: JSONArray?, rows: Int, cols: Int): List<TableMerge> {
+        val out = ArrayList<TableMerge>()
+        for (i in 0 until (a?.length() ?: 0)) {
+            val m = a!!.optJSONArray(i)?.let { TableMerge(it.optInt(0), it.optInt(1), it.optInt(2), it.optInt(3)) } ?: continue
+            if (m.row < 0 || m.col < 0 || m.rows !in 1..rows - m.row || m.cols !in 1..cols - m.col || m.rows * m.cols < 2) continue
+            if (out.none { it.row < m.row + m.rows && m.row < it.row + it.rows && it.col < m.col + m.cols && m.col < it.col + it.cols }) out += m
+        }
+        return out
     }
 
     private fun passage(o: JSONObject): PassageLink? {
@@ -157,6 +175,7 @@ object ElementCodec {
                 lineStyle = o.optString("lineStyle", "SOLID"),
                 points = o.optJSONArray("points")?.let { a -> (0 until a.length()).map { a.optDouble(it, 0.0).toFloat() } }.orEmpty(),
                 mirrored = o.optBoolean("mirrored"),
+                cornerRadius = o.optDouble("cornerRadius", 0.0).toFloat(),
             )
             "sticky" -> StickyElement(
                 id, cx, cy, w, h, rot, o.optString("text"), o.optDouble("fontSize", 16.0).toFloat(),
@@ -180,6 +199,8 @@ object ElementCodec {
                         fontSize = if (c.isNull("size") || !c.has("size")) null else c.optDouble("size").toFloat(),
                         font = if (c.isNull("font") || !c.has("font")) null else c.optString("font"),
                         italic = c.optBoolean("italic"), underline = c.optBoolean("underline"), strike = c.optBoolean("strike"),
+                        borderArgb = if (c.has("lineColor")) c.optInt("lineColor") else null,
+                        borderWidth = if (c.has("line")) c.optDouble("line").toFloat() else null,
                     )
                 }
                 TableElement(
@@ -192,6 +213,7 @@ object ElementCodec {
                     fontSize = o.optDouble("fontSize", 12.0).toFloat(), textArgb = o.optInt("color", 0xFF1B1B1F.toInt()),
                     font = o.optString("font", "SANS"),
                     rowIds = names(o.optJSONArray("rowIds"), rows.size), colIds = names(o.optJSONArray("colIds"), cols.size),
+                    merges = merges(o.optJSONArray("merges"), rows.size, cols.size),
                 )
             }
             "pdfPage" -> PdfPageElement(id, cx, cy, w, h, rot, o.getString("asset"), o.optInt("page"))
@@ -199,6 +221,7 @@ object ElementCodec {
             LINK_MARK -> io.github.parthkinkar.openink.model.LinkMarkElement(id, cx, cy, w, h, rot, o.getString("target"), if (o.isNull("targetPage")) null else o.getString("targetPage"), o.optDouble("mark", 14.0).toFloat(), if (o.has("targetY")) o.getDouble("targetY").toFloat() else null,
                 url = o.optString("url").ifEmpty { null }, targetX = if (o.has("targetX")) o.getDouble("targetX").toFloat() else null,
                 targetZoom = if (o.has("targetZoom")) o.getDouble("targetZoom").toFloat() else null,
+                room = if (o.has("room")) o.getDouble("room").toFloat() else null,
                 members = o.optJSONArray("members")?.let { a -> List(a.length()) { a.optString(it) }.filter(String::isNotEmpty) }.orEmpty(),
             )
             else -> null

@@ -42,7 +42,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -128,7 +134,7 @@ private fun ElementThumb(library: ElementLibrary, item: LibraryItem, modifier: M
 }
 
 /** The dialogs of the panel. */
-private sealed class ElementsDialog {
+internal sealed class ElementsDialog {
     class Rename(val item: LibraryItem) : ElementsDialog()
     class Tags(val item: LibraryItem) : ElementsDialog()
     class Delete(val item: LibraryItem) : ElementsDialog()
@@ -140,8 +146,8 @@ private sealed class ElementsDialog {
 
 /**
  * Stickers and saved elements, beside the page: docked, or floating wherever its title is dragged.
- * Tap an element to insert it in the middle, or hold and drag it to a place; holding without
- * dragging shows its menu. Fills the pane, but only the panel takes touches.
+ * Tap an element to insert it, or hold and drag it: onto the page to insert it there, or onto another
+ * one of its pack to take that place. Its ⋮, or holding without dragging, shows its menu. Fills the pane, but only the panel takes touches.
  */
 @Composable
 internal fun ElementsPanel(
@@ -170,6 +176,9 @@ internal fun ElementsPanel(
     var menuOf by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var dragged by remember { mutableStateOf<Pair<LibraryItem, Offset>?>(null) }
+    // Where the tiles in view are, and the one whose place the dragged one would take.
+    val tiles = remember { HashMap<String, LayoutCoordinates>() }
+    var target by remember { mutableStateOf<String?>(null) }
     var pane by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val place_ by rememberUpdatedState(place)
     fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
@@ -269,6 +278,7 @@ internal fun ElementsPanel(
                     OiMenu(menu, { menu = false }, width = 250.dp) {
                         OiMenuItem("Import pictures", Sym.AddPhotoAlternate, onClick = { menu = false; pickPictures.launch(arrayOf("image/*")) }, description = "PNG, WebP, SVG and others")
                         OiMenuItem("Import a pack", Sym.Download, onClick = { menu = false; pickPack.launch(arrayOf("application/zip", "application/octet-stream")) })
+                        if (index.hiddenCount > 0) OiMenuItem("Bring back built-in elements", Sym.RestartAlt, onClick = { menu = false; edit { showAllBuiltIn() } }, description = "${index.hiddenCount} deleted")
                         if (pack != null) {
                             OiMenuDivider()
                             OiMenuLabel(pack.name)
@@ -301,7 +311,7 @@ internal fun ElementsPanel(
                         when {
                             query.isNotBlank() -> "Nothing found"
                             shownTab == LibraryIndex.RECENT -> "What you insert or save shows up here."
-                            shownTab == LibraryIndex.FAVOURITES -> "Hold an element and tap Favourite to keep it here."
+                            shownTab == LibraryIndex.FAVOURITES -> "Tap the star on an element to keep it here."
                             else -> "This pack is empty. Import pictures from the ⋮ menu, or select something with the lasso and pick More → Save to library."
                         },
                         style = OiType.Meta.copy(fontSize = 13.sp), color = c.textMuted, textAlign = TextAlign.Center,
@@ -312,20 +322,35 @@ internal fun ElementsPanel(
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                // Only a pack has an order of its own.
+                val ordered = query.isBlank() && shownTab != LibraryIndex.RECENT && shownTab != LibraryIndex.FAVOURITES
                 val tile: @Composable (LibraryItem) -> Unit = { item ->
+                    DisposableEffect(item.id) { onDispose { tiles.remove(item.id) } }
+                    fun tileAt(at: Offset): String? {
+                        val whole = pane?.takeIf { it.isAttached } ?: return null
+                        return items.firstOrNull { o -> o.id != item.id && o.pack == item.pack && tiles[o.id]?.takeIf { it.isAttached }?.let { whole.localBoundingBoxOf(it).contains(at) } == true }?.id
+                    }
                     ElementTile(
-                        library, item, index.packs, pane = { pane }, menu = menuOf == item.id, onMenu = { menuOf = if (it) item.id else null },
+                        item, index.packs, pane = { pane }, menu = menuOf == item.id, onMenu = { menuOf = if (it) item.id else null },
+                        thumb = { ElementThumb(library, item, it) },
+                        target = target == item.id, movable = ordered, onPlaced = { tiles[item.id] = it },
                         onTap = { onInsert(item, null) },
-                        onDrag = { at -> dragged = at?.let { item to it } },
+                        onDrag = { at ->
+                            dragged = at?.let { item to it }
+                            target = if (ordered && at != null) tileAt(at) else null
+                        },
                         onDrop = { at ->
                             dragged = null
-                            // Let go over the panel: changed their mind.
+                            target = null
+                            // Let go over the panel: on another tile it takes that place, elsewhere they changed their mind.
                             val l = now.x + with(density) { margin.toPx() }
                             val t = now.y + with(density) { top.toPx() }
                             val inside = at.x in l..l + with(density) { width.toPx() } && at.y in t..t + with(density) { height.toPx() }
                             if (!inside) onInsert(item, at)
+                            else if (ordered) tileAt(at)?.let { other -> edit { place(item.id, other) } }
                         },
                         onEdit = ::edit, onDialog = { dialog = it },
+                        onMove = { to -> if (item.builtIn) edit { copyInto(item, to) } else edit { move(item.id, to) } },
                     )
                 }
                 if (query.isBlank() && shownTab == LibraryIndex.BUILT_IN) for (p in BuiltInElements.packs) {
@@ -345,13 +370,16 @@ internal fun ElementsPanel(
         is ElementsDialog.Rename -> NameDialog("Rename element", d.item.name, "Rename", { name -> dialog = null; edit { rename(d.item.id, name) } }, { dialog = null })
         is ElementsDialog.Tags -> TagsDialog(d.item, { tags -> dialog = null; edit { setTags(d.item.id, tags) } }, { dialog = null })
         is ElementsDialog.Delete -> ConfirmDialog(
-            "Delete “${d.item.name}”?", "It's removed from the library for good. Notes you used it in keep it.", "Delete",
+            "Delete “${d.item.name}”?",
+            if (d.item.builtIn) "It came with Openink, so you can bring it back from the ⋮ menu at the top. Notes you used it in keep it."
+            else "It's removed from the library for good. Notes you used it in keep it.",
+            "Delete",
             onConfirm = { dialog = null; edit { delete(d.item.id) } }, onDismiss = { dialog = null },
         )
         is ElementsDialog.NewPack -> NameDialog("New pack", "", "Create", { name ->
             dialog = null
             scope.launch {
-                val made = withContext(DiskDispatcher) { runCatching { library.addPack(name).also { p -> d.move?.let { library.move(it.id, p.id) } } }.getOrNull() }
+                val made = withContext(DiskDispatcher) { runCatching { library.addPack(name).also { p -> d.move?.let { if (it.builtIn) library.copyInto(it, p.id) else library.move(it.id, p.id) } } }.getOrNull() }
                 if (made != null) onTab(made.id) else say("That couldn't be saved")
             }
         }, { dialog = null })
@@ -370,36 +398,53 @@ private val FLOAT_HEIGHT = 460.dp
 
 private fun fileName(name: String) = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ").trim().ifEmpty { "Pack" }
 
+/** A copy of one of the app's own elements in the user's pack [to]. */
+private fun ElementLibrary.copyInto(item: LibraryItem, to: String) {
+    val drawn = BuiltInElements.elements(item.id) ?: return
+    copyBuiltIn(item.id, to) { out -> ClipboardHistory.render(emptyList(), drawn, assets, item.width, item.height).compress(Bitmap.CompressFormat.PNG, 100, out) }
+}
+
 /** One element on white, as on paper. */
 @Composable
-private fun ElementTile(
-    library: ElementLibrary, item: LibraryItem, packs: List<LibraryPack>, pane: () -> LayoutCoordinates?,
+internal fun ElementTile(
+    item: LibraryItem, packs: List<LibraryPack>, pane: () -> LayoutCoordinates?,
     menu: Boolean, onMenu: (Boolean) -> Unit, onTap: () -> Unit,
     onDrag: (Offset?) -> Unit, onDrop: (Offset) -> Unit,
     onEdit: (ElementLibrary.() -> Unit) -> Unit, onDialog: (ElementsDialog) -> Unit,
+    /** Into another pack (a copy, for one of the app's own). */
+    onMove: (String) -> Unit,
+    thumb: @Composable (Modifier) -> Unit,
+    /** What is being dragged would take this one's place. */
+    target: Boolean, movable: Boolean, onPlaced: (LayoutCoordinates) -> Unit,
 ) {
     val c = Oi.colors
     val shape = RoundedCornerShape(14.dp)
     var here by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val slop = LocalViewConfiguration.current.touchSlop
+    // A finger that holds still trembles a little: that's no drag yet.
+    val slop = LocalViewConfiguration.current.touchSlop * 1.5f
+    val touch = LocalHapticFeedback.current
+    var held by remember { mutableStateOf(false) }
     val drag by rememberUpdatedState(onDrag)
     val drop by rememberUpdatedState(onDrop)
     val openMenu by rememberUpdatedState(onMenu)
     Box {
         Column(
             Modifier
-                .onGloballyPositioned { here = it }
+                .onGloballyPositioned { here = it; onPlaced(it) }
                 .hoverName(item.name)
-                .clip(shape).border(1.dp, c.outline, shape).background(c.field)
+                .clip(shape)
+                .border(if (target || held) 2.dp else 1.dp, if (target || held) c.primary else c.outline, shape)
+                .background(if (target) c.primarySoft else c.field)
                 .clickable(onClick = onTap)
                 // After the tap, so a hold isn't taken for one.
                 .pointerInput(item.id) {
                     var way = Offset.Zero
                     var at: Offset? = null
                     detectDragGesturesAfterLongPress(
-                        onDragStart = { way = Offset.Zero; at = null },
-                        onDragEnd = { at?.let { drop(it) } ?: openMenu(true) },
-                        onDragCancel = { drag(null) },
+                        // Felt and seen at once, so it's clear that it was held long enough.
+                        onDragStart = { way = Offset.Zero; at = null; held = true; touch.performHapticFeedback(HapticFeedbackType.LongPress) },
+                        onDragEnd = { held = false; at?.let { drop(it) } ?: openMenu(true) },
+                        onDragCancel = { held = false; drag(null) },
                     ) { change, by ->
                         change.consume()
                         way += by
@@ -412,26 +457,38 @@ private fun ElementTile(
                 },
         ) {
             Box(Modifier.fillMaxWidth().aspectRatio(1.15f).background(Color.White), contentAlignment = Alignment.Center) {
-                ElementThumb(library, item, Modifier.fillMaxSize().padding(8.dp))
-                if (item.use.favourite) Box(Modifier.align(Alignment.TopEnd).padding(5.dp)) { SymIcon(Sym.Star, size = 15.dp, tint = Color(0xFFE0A100), filled = true, contentDescription = "Favourite") }
+                thumb(Modifier.fillMaxSize().padding(8.dp))
+                val star = item.use.favourite
+                Box(
+                    Modifier.align(Alignment.TopEnd).size(30.dp).clip(CircleShape).clickable { onEdit { setFavourite(item.id, !star) } }
+                        .semantics { contentDescription = if (star) "Remove ${item.name} from favourites" else "Add ${item.name} to favourites" },
+                    contentAlignment = Alignment.Center,
+                ) { SymIcon(Sym.Star, size = 16.dp, tint = if (star) Color(0xFFE0A100) else Color(0xFFB4B8C4), filled = star) }
             }
-            Text(item.name, style = OiType.Meta.copy(fontSize = 11.5.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(item.name, style = OiType.Meta.copy(fontSize = 11.5.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                Box(
+                    Modifier.size(28.dp).clip(CircleShape).clickable { onMenu(true) }.semantics { contentDescription = "Options for ${item.name}" },
+                    contentAlignment = Alignment.Center,
+                ) { SymIcon(Sym.MoreVert, size = 16.dp, tint = c.textMuted) }
+            }
         }
         var moving by remember(menu) { mutableStateOf(false) }
         OiMenu(menu, { onMenu(false) }, width = 220.dp) {
             if (moving) {
-                OiMenuLabel("Move to")
-                for (p in packs) OiMenuItem(p.name, Sym.Folder, selected = p.id == item.pack, onClick = { onMenu(false); onEdit { move(item.id, p.id) } })
+                OiMenuLabel(if (item.builtIn) "Copy to" else "Move to")
+                for (p in packs) OiMenuItem(p.name, Sym.Folder, selected = p.id == item.pack, onClick = { onMenu(false); onMove(p.id) })
                 OiMenuItem("New pack", Sym.Add, onClick = { onMenu(false); onDialog(ElementsDialog.NewPack(item)) })
             } else {
                 OiMenuItem(if (item.use.favourite) "Remove from favourites" else "Favourite", Sym.Star, onClick = { onMenu(false); onEdit { setFavourite(item.id, !item.use.favourite) } })
                 if (!item.builtIn) {
                     OiMenuItem("Rename", Sym.Edit, onClick = { onMenu(false); onDialog(ElementsDialog.Rename(item)) })
                     OiMenuItem("Tags", Sym.Sell, onClick = { onMenu(false); onDialog(ElementsDialog.Tags(item)) })
-                    OiMenuItem("Move to pack", Sym.DriveFileMove, onClick = { moving = true })
-                    OiMenuDivider()
-                    OiMenuItem("Delete", Sym.Delete, danger = true, onClick = { onMenu(false); onDialog(ElementsDialog.Delete(item)) })
                 }
+                if (movable) OiMenuItem("Move to the front", Sym.VerticalAlignTop, onClick = { onMenu(false); onEdit { place(item.id, null) } })
+                OiMenuItem(if (item.builtIn) "Copy to pack" else "Move to pack", Sym.DriveFileMove, onClick = { moving = true })
+                OiMenuDivider()
+                OiMenuItem("Delete", Sym.Delete, danger = true, onClick = { onMenu(false); onDialog(ElementsDialog.Delete(item)) })
             }
         }
     }

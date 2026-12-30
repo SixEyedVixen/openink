@@ -57,6 +57,18 @@ object StraightLines {
         }
     }
 
+    /** Whether the [n] points of a stroke from ([x0], [y0]) to ([x1], [y1]) all lie on one line, as those made here do. Looks at a few of them. */
+    inline fun isExactlyStraight(x0: Float, y0: Float, x1: Float, y1: Float, n: Int, at: (Int) -> ShapePoint): Boolean {
+        val length = hypot(x1 - x0, y1 - y0)
+        if (length < 10f) return false
+        val step = max(1, n / 12)
+        for (i in step until n - 1 step step) {
+            val p = at(i)
+            if (abs((p.x - x0) * (y1 - y0) - (p.y - y0) * (x1 - x0)) / length > 0.25f) return false
+        }
+        return true
+    }
+
     /**
      * Whether a drawn stroke was meant as a straight line: at least [minLength] from start to end,
      * never far from the line between them, and without going back and forth.

@@ -95,13 +95,16 @@ enum class ShapeKind(val label: String) {
     CUBOID("Box"), PYRAMID("Pyramid"), PRISM("Prism"), HEMISPHERES("Half spheres"),
     SINE("Sine curve"), COSINE("Cosine curve"), AXES("3D axes"), PARABOLA("Parabola"), CUBIC("Cubic curve"),
     BRACE("Brace"), ARC("Arc"), HEART("Heart"), SPEECH_BOX("Speech box"), SPEECH_BUBBLE("Speech bubble"), THOUGHT("Thought bubble"),
+    AXES_2D("2D axes"),
 }
 
 /**
  * A clean geometric shape. LINE and ARROW run from the left-middle to the right-middle of the box
  * (rotate the box to angle them). [lineStyle] is a LineStyle name (SOLID, DASHED, LONG_DASH, DOTTED).
- * [points] are the corners of a CURVE, POLYLINE or POLYGON: x, y, x, y… as fractions of the box
- * (0 = centre, ±0.5 = edge). [mirrored] = drawn flipped left to right.
+ * [points] are what the user can pull a shape by: for most kinds its corners, x, y, x, y… as fractions
+ * of the box (0 = centre, ±0.5 = edge), for some a few numbers of their own (see ShapeOutlines). Empty
+ * = the kind's usual look. They don't depend on the size, so resizing leaves them as they are.
+ * [mirrored] = drawn flipped left to right. [cornerRadius] rounds a RECTANGLE, in points.
  */
 data class ShapeElement(
     override val id: String,
@@ -115,9 +118,13 @@ data class ShapeElement(
     val lineStyle: String = "SOLID",
     val points: List<Float> = emptyList(),
     val mirrored: Boolean = false,
+    val cornerRadius: Float = 0f,
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float) =
-        copy(cx = cx, cy = cy, width = width, height = height, rotation = rotation, strokeWidth = strokeWidth * scaleOf(width))
+        copy(
+            cx = cx, cy = cy, width = width, height = height, rotation = rotation,
+            strokeWidth = strokeWidth * scaleOf(width), cornerRadius = cornerRadius * scaleOf(width),
+        )
 
     private fun scaleOf(newWidth: Float) = if (width > 0f) newWidth / width else 1f
 }
@@ -253,7 +260,15 @@ data class TableCell(
     val italic: Boolean = false,
     val underline: Boolean = false,
     val strike: Boolean = false,
+    /** Own border on all four sides; null = the table's. */
+    val borderArgb: Int? = null,
+    val borderWidth: Float? = null,
 )
+
+/** Cells joined into one: the block of [rows] × [cols] whose top-left cell is at [row], [col]. That one holds the text and look. */
+data class TableMerge(val row: Int, val col: Int, val rows: Int, val cols: Int) {
+    fun covers(r: Int, c: Int) = r in row until row + rows && c in col until col + cols
+}
 
 /**
  * A table: rows × columns of text cells. Column widths and row heights are fractions of the
@@ -283,6 +298,8 @@ data class TableElement(
     /** Names of the rows and columns that stay with them when others are added or removed; empty = never changed ([rowKeys]). */
     val rowIds: List<String> = emptyList(),
     val colIds: List<String> = emptyList(),
+    /** Joined cells; they never overlap. Older app versions show the cells apart. */
+    val merges: List<TableMerge> = emptyList(),
 ) : Element() {
     val rows get() = rowHeights.size
     val cols get() = colWidths.size
@@ -298,7 +315,7 @@ data class TableElement(
         return copy(
             cx = cx, cy = cy, width = width, height = height, rotation = rotation,
             fontSize = fontSize * s, borderWidth = borderWidth * s, outerBorderWidth = outerBorderWidth * s,
-            cells = if (s == 1f) cells else cells.map { c -> c.fontSize?.let { c.copy(fontSize = it * s) } ?: c },
+            cells = if (s == 1f) cells else cells.map { c -> if (c.fontSize == null && c.borderWidth == null) c else c.copy(fontSize = c.fontSize?.times(s), borderWidth = c.borderWidth?.times(s)) },
         )
     }
 
@@ -363,13 +380,27 @@ data class LinkMarkElement(
     val targetZoom: Float? = null,
     /** Ids of the objects the link belongs to (ink names its link itself; see LinkRegions). */
     val members: List<String> = emptyList(),
+    /** How much of the box at the right isn't what was linked, where that's less than usual (at the page's edge). */
+    val room: Float? = null,
 ) : Element() {
-    override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float) =
-        copy(cx = cx, cy = cy, width = width, height = height, rotation = rotation, markSize = markSize * (if (this.width > 0f) width / this.width else 1f))
+    override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float): LinkMarkElement {
+        val s = if (this.width > 0f) width / this.width else 1f
+        return copy(cx = cx, cy = cy, width = width, height = height, rotation = rotation, markSize = markSize * s, room = room?.times(s))
+    }
 
-    /** The badge's centre, relative to the box centre (unrotated). */
-    val circleX get() = width / 2 - markSize / 2
-    val circleY get() = if (height <= markSize * 2.5f) 0f else -height / 2 + markSize * 0.9f
+    /** The part of the box beside what was linked. */
+    val roomBeside get() = room ?: (markSize * USUAL_ROOM)
+    /** It lies around something, so it isn't a badge put on a page by itself. */
+    val isAround get() = width - roomBeside > markSize * 0.2f
+
+    /** The badge's centre, relative to the box centre (unrotated): the top right corner of what was linked. */
+    val circleX get() = if (isAround) width / 2 - roomBeside else width / 2 - markSize / 2
+    val circleY get() = if (isAround) -height / 2 else 0f
+
+    companion object {
+        /** [roomBeside] in badge sizes. */
+        const val USUAL_ROOM = 1.35f
+    }
 }
 
 /** Files an element needs besides its JSON (copied along when pasting into another notebook). */

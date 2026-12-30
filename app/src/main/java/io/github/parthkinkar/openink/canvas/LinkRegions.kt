@@ -30,7 +30,8 @@ object LinkRegions {
     /** [mark] upright around [area] (coordinates of the region it's in). */
     fun placed(mark: LinkMarkElement, area: LinkBox, limit: Float = Float.MAX_VALUE): LinkMarkElement {
         val b = box(area, mark.markSize, limit)
-        return mark.copy(cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2, width = b.right - b.left, height = b.bottom - b.top, rotation = 0f)
+        val room = (b.right - area.right).coerceAtLeast(0f).takeIf { it < mark.markSize * Flip.LINK_ROOM - 0.01f }
+        return mark.copy(cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2, width = b.right - b.left, height = b.bottom - b.top, rotation = 0f, room = room)
     }
 
     /** [mark] without the objects in [taken] (they got a link of their own). */

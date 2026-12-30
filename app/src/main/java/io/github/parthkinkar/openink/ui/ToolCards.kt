@@ -439,15 +439,7 @@ internal fun PenCardContent(
     PressureBlock(pen.type, pen.pressure, onPressure)
     CardDivider()
     if (pen.type == PenType.BALLPOINT) {
-        CardLabel("Line style")
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LineStyle.entries.forEach { s ->
-                val on = s == lineStyle
-                CardTile(on, Modifier.weight(1f).semantics { contentDescription = s.label }, height = 34.dp, radius = 10.dp, onClick = { onLineStyle(s) }) {
-                    LineStyleSample(s, if (on) Oi.colors.onPrimarySoft else Oi.colors.textMuted, width = 34.dp)
-                }
-            }
-        }
+        LineStyleTiles("Line style", lineStyle, onLineStyle)
     }
     // Its own value while sliding, so the thumb follows the finger (saving takes a moment).
     var level by remember { mutableStateOf(smoothing) }
@@ -522,10 +514,13 @@ internal fun EraserCardContent(
         }
     }
     CardDivider()
-    TargetFilterBlock("What it erases", filter, onFilter, TargetFilter.ERASER_DEFAULT, TargetFilter.ERASER_PRESETS)
+    TargetFilterBlock("What it erases", filter, onFilter, TargetFilter.ERASER_START, TargetFilter.ERASER_PRESETS, off = TargetFilter.ERASER_DEFAULT)
     CardHint(
-        if (filter.mask and TargetFilter.PROTECTED.mask != 0) "Pictures, tables and sticky notes that are switched on go whole as soon as the eraser touches them. You can undo this."
-        else "Pictures, tables and sticky notes stay unless you switch them on here.",
+        when {
+            filter.mask and TargetFilter.PROTECTED.mask != 0 -> "Pictures, tables and sticky notes that are switched on go whole as soon as the eraser touches them. You can undo this."
+            filter == TargetFilter.INK_ONLY -> "Only pen and highlighter ink goes. Switch Ink only off to erase shapes, typed text, tape and link badges too."
+            else -> "Pictures, tables and sticky notes stay unless you switch them on here."
+        },
     )
     CardDivider()
     SwitchRow(
@@ -553,6 +548,7 @@ internal fun EraserCardContent(
 @Composable
 internal fun LassoCardContent(
     mode: SelectMode, onMode: (SelectMode) -> Unit,
+    touch: Boolean, onTouch: (Boolean) -> Unit,
     filter: TargetFilter, onFilter: (TargetFilter) -> Unit,
     canPaste: Boolean, onPaste: () -> Unit,
     onOpenClipboard: () -> Unit,
@@ -588,6 +584,7 @@ internal fun LassoCardContent(
         TitleTile("Freehand", "Draw any loop", mode == SelectMode.FREEHAND, Modifier.weight(1f)) { onMode(SelectMode.FREEHAND) }
         TitleTile("Rectangle", "Drag a box", mode == SelectMode.RECTANGLE, Modifier.weight(1f)) { onMode(SelectMode.RECTANGLE) }
     }
+    SwitchRow("Select on touch", "Picks up everything the loop touches, even a little", on = touch, onChange = onTouch)
     TargetFilterBlock("What it picks up", filter, onFilter, TargetFilter.LASSO_DEFAULT, TargetFilter.LASSO_PRESETS)
     CardButton("Paste at centre", Sym.ContentPaste, CardButtonKind.Secondary, enabled = canPaste, onClick = onPaste)
     CardButton("Open clipboard history", Sym.ContentPaste, CardButtonKind.Link, onClick = onOpenClipboard)
@@ -595,6 +592,20 @@ internal fun LassoCardContent(
 }
 
 // ---- Shapes -------------------------------------------------------------------------------------
+
+/** Solid, dashed, long dashes or dots, as four tiles with a sample each. */
+@Composable
+private fun LineStyleTiles(label: String, style: LineStyle, onStyle: (LineStyle) -> Unit) {
+    CardLabel(label)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LineStyle.entries.forEach { s ->
+            val on = s == style
+            CardTile(on, Modifier.weight(1f).semantics { contentDescription = s.label }, height = 34.dp, radius = 10.dp, onClick = { onStyle(s) }) {
+                LineStyleSample(s, if (on) Oi.colors.onPrimarySoft else Oi.colors.textMuted, width = 34.dp)
+            }
+        }
+    }
+}
 
 /** The shape kind's icon: drawn like the shape itself (a graph shows its formula), so all have the same weight. */
 @Composable
@@ -620,6 +631,19 @@ internal fun ShapeKindIcon(kind: ShapeKind, tint: Color, size: Dp = 20.dp) {
             ShapeKind.LINE -> drawLine(tint, Offset(s * 0.2f, s * 0.25f), Offset(s * 0.8f, s * 0.75f), line, cap = StrokeCap.Round)
             ShapeKind.RECTANGLE -> drawRoundRect(tint, Offset(s * 0.14f, s * 0.2f), Size(s * 0.72f, s * 0.6f), CornerRadius(1.5.dp.toPx()), style = Stroke(line))
             ShapeKind.ELLIPSE -> drawCircle(tint, s * 0.34f, style = Stroke(line))
+            // Heads on two ends only: with four this small it looks like "move".
+            ShapeKind.AXES_2D -> {
+                val x = s * 0.36f
+                val y = s * 0.64f
+                val head = s * 0.13f
+                fun part(x1: Float, y1: Float, x2: Float, y2: Float) = drawLine(tint, Offset(x1, y1), Offset(x2, y2), line, cap = StrokeCap.Round)
+                part(x, s * 0.88f, x, s * 0.12f)
+                part(s * 0.12f, y, s * 0.88f, y)
+                for (side in listOf(-head, head)) {
+                    part(x, s * 0.12f, x + side, s * 0.12f + head)
+                    part(s * 0.88f, y, s * 0.88f - head, y + side)
+                }
+            }
             else -> {
                 val hh = if (kind in WideIcons) s * 0.26f else s * 0.38f
                 drawShapeKind(kind, tint, s * 0.38f, hh, line)
@@ -632,14 +656,14 @@ internal fun ShapeKindIcon(kind: ShapeKind, tint: Color, size: Dp = 20.dp) {
 }
 
 /** Draws a shape kind around the middle, in a space of 2 [hw] × 2 [hh] pixels. */
-private fun DrawScope.drawShapeKind(kind: ShapeKind, color: Color, hw: Float, hh: Float, line: Float) {
+private fun DrawScope.drawShapeKind(kind: ShapeKind, color: Color, hw: Float, hh: Float, line: Float, style: PathEffect? = null) {
     for (o in ShapeOutlines.of(kind, hw, hh, line)) {
         val path = Path()
         o.parts.flatten().forEachIndexed { i, q ->
             if (i == 0) path.moveTo(center.x + q.x, center.y + q.y) else path.lineTo(center.x + q.x, center.y + q.y)
         }
         if (o.closed) path.close()
-        val dashes = if (o.hidden) PathEffect.dashPathEffect(floatArrayOf(line * 0.8f, line * 1.8f)) else null
+        val dashes = if (o.hidden) PathEffect.dashPathEffect(floatArrayOf(line * 0.8f, line * 1.8f)) else style
         drawPath(path, color, style = Stroke(if (o.hidden) line * 0.75f else line, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = dashes))
     }
 }
@@ -659,7 +683,7 @@ private val AllShapes = listOf(
     ShapeKind.LINE, ShapeKind.ARROW, ShapeKind.BLOCK_ARROW, ShapeKind.CURVE, ShapeKind.POLYLINE, ShapeKind.POLYGON,
     ShapeKind.HEXAGON, ShapeKind.PIE, ShapeKind.STAR, ShapeKind.SPHERE, ShapeKind.CONE, ShapeKind.CYLINDER,
     ShapeKind.CUBOID, ShapeKind.PYRAMID, ShapeKind.PRISM, ShapeKind.HEMISPHERES, ShapeKind.SINE, ShapeKind.COSINE,
-    ShapeKind.AXES, ShapeKind.PARABOLA, ShapeKind.CUBIC, ShapeKind.BRACE, ShapeKind.ARC, ShapeKind.HEART,
+    ShapeKind.AXES_2D, ShapeKind.AXES, ShapeKind.PARABOLA, ShapeKind.CUBIC, ShapeKind.BRACE, ShapeKind.ARC, ShapeKind.HEART,
     ShapeKind.SPEECH_BOX, ShapeKind.SPEECH_BUBBLE, ShapeKind.THOUGHT,
 )
 
@@ -668,24 +692,26 @@ internal fun ShapesCardContent(
     kind: ShapeKind, onKind: (ShapeKind) -> Unit,
     color: Color, night: Boolean, palette: List<Color>, paletteId: PaletteId, onColor: (Color) -> Unit,
     presets: WidthPresets, onWidths: (WidthPresets) -> Unit,
+    lineStyle: LineStyle, onLineStyle: (LineStyle) -> Unit,
 ) {
     var wheel by remember { mutableStateOf(false) }
     val shown = color.inkAt(night).visibleOn(Oi.colors.bg, Oi.colors.text)
     PreviewWell {
         Canvas(Modifier.size(104.dp, 64.dp)) {
             val w = (presets.current * 1.4f).coerceIn(1.5f, 10f).dp.toPx()
-            val s = Stroke(w, cap = StrokeCap.Round)
+            val dashes = lineStyle.dashes(w)
+            val s = Stroke(w, cap = StrokeCap.Round, pathEffect = dashes)
             when (kind) {
-                ShapeKind.LINE -> drawLine(shown, Offset(w, size.height - w), Offset(size.width - w, w), w, cap = StrokeCap.Round)
+                ShapeKind.LINE -> drawLine(shown, Offset(w, size.height - w), Offset(size.width - w, w), w, cap = StrokeCap.Round, pathEffect = dashes)
                 ShapeKind.ARROW -> {
                     val y = size.height / 2
-                    drawLine(shown, Offset(w, y), Offset(size.width - w, y), w, cap = StrokeCap.Round)
+                    drawLine(shown, Offset(w, y), Offset(size.width - w, y), w, cap = StrokeCap.Round, pathEffect = dashes)
                     drawLine(shown, Offset(size.width - w, y), Offset(size.width - 22.dp.toPx(), y - 14.dp.toPx()), w, cap = StrokeCap.Round)
                     drawLine(shown, Offset(size.width - w, y), Offset(size.width - 22.dp.toPx(), y + 14.dp.toPx()), w, cap = StrokeCap.Round)
                 }
                 ShapeKind.RECTANGLE -> drawRoundRect(shown, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(6.dp.toPx()), style = s)
                 ShapeKind.ELLIPSE -> drawOval(shown, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), style = s)
-                else -> drawShapeKind(kind, shown, (size.width - w) / 2 * (if (kind in WideIcons) 1f else 0.7f), (size.height - w) / 2, w)
+                else -> drawShapeKind(kind, shown, (size.width - w) / 2 * (if (kind in WideIcons) 1f else 0.7f), (size.height - w) / 2, w, dashes)
             }
         }
     }
@@ -706,6 +732,7 @@ internal fun ShapesCardContent(
         CardHint("Drag to draw the first line, then tap where each next point goes. Tap the last point again to finish.")
     }
     WidthBlock("Stroke width", WidthKind.SHAPE, presets, showPresets = false, onChange = onWidths)
+    LineStyleTiles("Line type", lineStyle, onLineStyle)
     CardLabel("Colour")
     CardColours(palette, color, night, onPick = onColor, onWheel = { wheel = true }, edit = paletteId)
     if (wheel) ColorPickerDialog(initial = color.inkAt(night), onPick = { onColor(it.pickedAt(night)) }, onDismiss = { wheel = false })

@@ -191,6 +191,7 @@ class InfiniteCanvasView(context: Context) : InkSurfaceView(context) {
             }
             for (e in tile.elements) {
                 val r = ElementGeometry.bounds(e, 0f, 0f, RectF())
+                if (e is io.github.parthkinkar.openink.model.LinkMarkElement) r.inset(-e.markSize / 2, -e.markSize / 2) // its badge sticks out
                 if (union == null) union = r else union.union(r)
             }
             tile.bounds = union

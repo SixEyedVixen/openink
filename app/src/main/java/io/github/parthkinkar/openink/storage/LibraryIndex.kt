@@ -38,8 +38,11 @@ data class LibraryItem(
     }
 }
 
-/** How an item is used on this tablet. */
-data class LibraryUse(val favourite: Boolean = false, val count: Int = 0, val at: Long = 0)
+/**
+ * How an item is used on this tablet. [place]: where the user put it in its pack, from 0; null = not
+ * yet, so it's at the front, newest first. [hidden]: one of the app's own that was deleted.
+ */
+data class LibraryUse(val favourite: Boolean = false, val count: Int = 0, val at: Long = 0, val place: Int? = null, val hidden: Boolean = false)
 
 data class LibraryPack(val id: String, val name: String, val createdAt: Long = 0, val changedAt: Long = createdAt) {
     val builtIn get() = id.startsWith(LibraryItem.BUILT_IN)
@@ -56,6 +59,9 @@ data class LibraryIndex(
 ) {
     /** The user's items and the app's own. */
     val all: List<LibraryItem> by lazy { items + BuiltInElements.items.map { it.copy(use = builtInUse[it.id] ?: LibraryUse()) } }
+    /** What there is to see: without the app's own items that were deleted. */
+    private val seen: List<LibraryItem> by lazy { all.filterNot { it.use.hidden } }
+    val hiddenCount get() = all.count { it.use.hidden }
     fun item(id: String) = all.firstOrNull { it.id == id }
     fun pack(id: String) = packs.firstOrNull { it.id == id } ?: BuiltInElements.packs.firstOrNull { it.id == id }
 
@@ -66,18 +72,31 @@ data class LibraryIndex(
     fun shown(tab: String, query: String = ""): List<LibraryItem> {
         val words = wordsOf(query)
         if (words.isNotEmpty()) {
-            return all.filter { item ->
+            return seen.filter { item ->
                 val has = wordsOf(item.name) + item.tags.flatMap(::wordsOf) + wordsOf(pack(item.pack)?.name.orEmpty())
                 words.all { w -> has.any { it.startsWith(w) } }
             }.sortedWith(compareByDescending<LibraryItem> { i -> wordsOf(i.name).any { it.startsWith(words.first()) } }.thenByDescending { it.use.count }.thenBy { it.name.lowercase() })
         }
         return when (tab) {
-            RECENT -> all.filter { it.use.at > 0 || !it.builtIn }
+            RECENT -> seen.filter { it.use.at > 0 || !it.builtIn }
                 .sortedWith(compareByDescending<LibraryItem> { maxOf(it.use.at, it.createdAt) }.thenByDescending { it.use.count }).take(MAX_RECENT)
-            FAVOURITES -> all.filter { it.use.favourite }.sortedWith(compareByDescending<LibraryItem> { it.use.count }.thenBy { it.name.lowercase() })
-            BUILT_IN -> all.filter { it.builtIn }
-            else -> all.filter { it.pack == tab }.sortedByDescending { it.createdAt }
+            FAVOURITES -> seen.filter { it.use.favourite }.sortedWith(compareByDescending<LibraryItem> { it.use.count }.thenBy { it.name.lowercase() })
+            BUILT_IN -> BuiltInElements.packs.flatMap { inPack(it.id) }
+            else -> inPack(tab)
         }
+    }
+
+    /** A pack in the order the user gave it. */
+    private fun inPack(pack: String) = seen.filter { it.pack == pack }.sortedWith(compareBy<LibraryItem> { it.use.place ?: -1 }.thenByDescending { it.createdAt })
+
+    /** [id] put where [target] is, which makes room for it; null = at the front. Only within a pack. */
+    fun placed(id: String, target: String?): LibraryIndex {
+        val item = seen.firstOrNull { it.id == id } ?: return this
+        val ids = inPack(item.pack).map { it.id }
+        val to = if (target == null) 0 else ids.indexOf(target)
+        if (to < 0 || ids.indexOf(id) == to) return this
+        val order = (ids - id).toMutableList().apply { add(to, id) }
+        return order.foldIndexed(this) { i, s, one -> s.used(one) { it.copy(place = i) } }.copy(rev = rev + 1)
     }
 
     /** The chip to open with: [tab], unless its pack is gone. */
@@ -145,9 +164,11 @@ data class LibraryIndex(
             if (u.favourite) put("favourite", true)
             if (u.count > 0) put("uses", u.count)
             if (u.at > 0) put("usedAt", u.at)
+            u.place?.let { put("place", it) }
+            if (u.hidden) put("hidden", true)
         }
 
-        private fun use(o: JSONObject) = LibraryUse(o.optBoolean("favourite"), o.optInt("uses").coerceAtLeast(0), o.optLong("usedAt"))
+        private fun use(o: JSONObject) = LibraryUse(o.optBoolean("favourite"), o.optInt("uses").coerceAtLeast(0), o.optLong("usedAt"), if (o.has("place")) o.optInt("place").coerceAtLeast(0) else null, o.optBoolean("hidden"))
 
         private fun JSONArray?.strings() = if (this == null) emptyList() else (0 until length()).map { getString(it) }
 

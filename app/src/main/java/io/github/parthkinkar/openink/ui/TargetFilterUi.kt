@@ -29,11 +29,12 @@ import io.github.parthkinkar.openink.model.TargetType
 /**
  * What a tool works on, on the eraser and lasso cards: one-tap [presets], then a chip for each kind
  * of thing. "All" and "Reset" are at the right of the title ("Reset" only where it isn't the same).
+ * Tapping the preset in use switches it off, which gives [off].
  */
 @Composable
 internal fun TargetFilterBlock(
     title: String, filter: TargetFilter, onChange: (TargetFilter) -> Unit,
-    default: TargetFilter, presets: List<Pair<String, TargetFilter>>,
+    default: TargetFilter, presets: List<Pair<String, TargetFilter>>, off: TargetFilter = default,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -43,8 +44,7 @@ internal fun TargetFilterBlock(
         }
         presets.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // Tapping the preset in use goes back to the usual choice.
-                row.forEach { (name, f) -> FilterChip(if (default.isAll) "$name only" else name, filter == f, Modifier.weight(1f)) { onChange(if (filter == f) default else f) } }
+                row.forEach { (name, f) -> FilterChip(if (default.isAll) "$name only" else name, filter == f, Modifier.weight(1f)) { onChange(if (filter == f) off else f) } }
             }
         }
         Spacer(Modifier.height(2.dp))

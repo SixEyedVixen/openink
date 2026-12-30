@@ -51,6 +51,7 @@ object Features {
     val all: List<Feature> = listOf(
         // ---- Pens and writing
         Feature("Pens", Topic.WRITING, "Four pens: ballpoint, fountain, calligraphy and brush. Pick one in the pen's settings bar.", "ballpoint, fountain pen, calligraphy, brush, ink type, nib", tool(ToolId.PEN)),
+        Feature("Tool settings", Topic.WRITING, "Tap a tool twice, quickly, to open its settings.", "double tap, tool options, settings card, gear", tool(ToolId.PEN)),
         Feature("Pen colour", Topic.WRITING, "Tap a colour in the pen's settings bar, or the colour wheel for any other.", "color, ink colour, colour picker, custom colour, colour wheel, hex", tool(ToolId.PEN)),
         Feature("Edit the colour palette", Topic.WRITING, "The pencil beside the colours: remove, add or replace them.", "own colours, swatches, change colors, custom palette, add colour", tool(ToolId.PEN)),
         Feature("Pen thickness", Topic.WRITING, "Three widths in the settings bar. Tap the picked one again to set it with a slider.", "width, size, stroke, thin, thick, line weight, bigger pen", tool(ToolId.PEN)),
@@ -58,11 +59,11 @@ object Features {
         Feature("Pressure sensitivity", Topic.WRITING, "Each pen has a pressure slider in its settings card. At 0 the line keeps one width.", "press harder, force, thickness changes, constant width, no pressure", tool(ToolId.PEN)),
         Feature("Dashed and dotted lines", Topic.WRITING, "In the ballpoint's settings, or under Style for writing you picked with the lasso.", "line style, dash, dots, pattern", tool(ToolId.PEN)),
         Feature("Steady lines", Topic.WRITING, "A slider in the pen's settings card evens out small shakes.", "stabilizer, stabiliser, smoothing, shaky hand, smooth handwriting, tremor", tool(ToolId.PEN)),
-        Feature("Straight lines", Topic.WRITING, "Keep the pen still at the end of a line and it turns straight.", "hold to straighten, straighten, perfect line, line tool, snap line", set("notebooks_hold_straight")),
+        Feature("Straight lines", Topic.WRITING, "Keep the pen still at the end of a line and it turns straight. It shows its angle and locks to every 45°.", "hold to straighten, angle, degrees, 45, straighten, perfect line, line tool, snap line", set("notebooks_hold_straight")),
         Feature("Highlighter", Topic.WRITING, "Always lies under your writing and a PDF's text.", "marker, highlight text, text marker, fluorescent", tool(ToolId.HIGHLIGHTER)),
         Feature("Straight highlighter", Topic.WRITING, "A switch in the highlighter's settings card makes every highlight a straight line.", "level highlight, highlight straight, even marker", tool(ToolId.HIGHLIGHTER)),
         Feature("Eraser", Topic.WRITING, "Erase parts or whole strokes, in the size you pick.", "rubber, erase, delete writing, stroke eraser, partial eraser, eraser size", tool(ToolId.ERASER)),
-        Feature("Choose what the eraser removes", Topic.WRITING, "In the eraser's settings: only the highlighter, for example. Tables, pictures and sticky notes are safe until you switch them on.", "eraser filter, highlighter only, erase table, erase picture, erase sticky note, protect", tool(ToolId.ERASER)),
+        Feature("Choose what the eraser removes", Topic.WRITING, "It starts with Ink only. Switch that off in the eraser's bar to erase shapes, typed text and tape too, or pick Highlighter only. Tables, pictures and sticky notes are switched on in its settings.", "eraser filter, ink only, highlighter only, erase shape, erase text, erase table, erase picture, erase sticky note, protect", tool(ToolId.ERASER)),
         Feature("Eraser grows when moving fast", Topic.WRITING, "Rub fast for a bigger eraser.", "dynamic eraser, bigger eraser, eraser speed", set("notebooks_eraser_grows")),
         Feature("Back to the pen after erasing", Topic.WRITING, "The pen returns by itself when you lift the eraser.", "eraser switches back, auto switch, return to pen", set("notebooks_back_to_pen")),
         Feature("Scribble to erase", Topic.WRITING, "Scribble over writing with the pen to remove it.", "scratch out, gesture erase, cross out, zigzag", set("notebooks_scribble_erase")),
@@ -73,6 +74,8 @@ object Features {
         Feature("Finger taps", Topic.WRITING, "Tap the page with two fingers to undo and three to redo, or give the taps another job.", "gesture, two finger tap, three finger tap, shortcut", set("notebooks_finger_taps")),
         Feature("Hovering pen", Topic.WRITING, "Hold the pen just above the screen to see a dot, tool settings, notebooks and previews.", "hover, dot under the pen, cursor, pointer, air", set("appearance_hover_dot")),
         Feature("Shapes", Topic.WRITING, "Lines, arrows, polygons, solids, graphs and speech bubbles. All of them are in the shape tool's settings card.", "circle, square, rectangle, arrow, ellipse, oval, draw shape, diagram, triangle, star, heart, hexagon, polygon, curve, cube, cylinder, cone, sphere, pyramid, prism, 3d, sine, cosine, parabola, axes, brace, speech bubble, geometry", tool(ToolId.SHAPE)),
+        Feature("Change a shape later", Topic.WRITING, "Tap a placed shape with a finger, or with the shape tool. Pull its dots, or change its colours, fill, line type and thickness in the bar. The dashed square shows a frame to resize and turn it.", "edit shape, resize shape, handles, control points, axis length, amplitude, period, wavelength, sine wave, corner radius, rounded rectangle, dashed line, dotted, fill shape, line type", tool(ToolId.SHAPE)),
+        Feature("Shapes line up", Topic.WRITING, "Dashed red lines show when a shape you draw, move or resize lines up with others, or is exactly as wide as high.", "snap, smart guides, alignment, align, square, circle, magnetic", tool(ToolId.SHAPE)),
         Feature("Ruler", Topic.WRITING, "A straight edge, protractor or set square the pen follows. One finger moves it, two turn it.", "protractor, set square, triangle, angle, measure, centimetres, inches, compass, geometry", tool(ToolId.RULER)),
         Feature("Laser pointer", Topic.WRITING, "A dot, a trail or lines that fade. Nothing is saved.", "presentation, present, teaching, pointer, fading ink, disappearing ink", tool(ToolId.LASER)),
         Feature("Tool order and hidden tools", Topic.WRITING, "Drag tools into your own order and hide those you don't use.", "customize toolbar, rearrange, remove tool, missing tool, reorder toolbar", set("notebooks_tools")),
@@ -80,9 +83,10 @@ object Features {
 
         // ---- Selecting and editing
         Feature("Lasso", Topic.SELECT, "Circle something to move, resize, rotate, copy or delete it.", "select, selection, move writing, resize, cut, grab, rectangle select", tool(ToolId.LASSO)),
+        Feature("Select on touch", Topic.SELECT, "The hand in the lasso's bar: the lasso picks everything it touches, even a little.", "touch select, crossing, partly selected, select whole shape, select object", tool(ToolId.LASSO)),
         Feature("Change the colour or pen of writing", Topic.SELECT, "Circle it with the lasso, then use Colour, Thickness or Style in the bar.", "recolor, recolour, change ink color later, restyle", tool(ToolId.LASSO)),
         Feature("Rotate", Topic.SELECT, "Pick something with the lasso, then Turn → Rotate in the bar.", "turn, tilt, angle, spin", tool(ToolId.LASSO)),
-        Feature("Flip", Topic.SELECT, "Pick something with the lasso, then Turn in the bar: flip horizontally or vertically. Typed text stays readable.", "mirror, mirror image, reflect, reverse, invert, upside down, symmetric, symmetry", tool(ToolId.LASSO)),
+        Feature("Flip", Topic.SELECT, "Pick something with the lasso, then Turn in the bar: flip horizontally or vertically. Typed text stays readable, and a table's columns or rows change places.", "mirror, mirror image, reflect, reverse, invert, upside down, symmetric, symmetry", tool(ToolId.LASSO)),
         Feature("Duplicate", Topic.SELECT, "Pick something with the lasso, then Duplicate in the bar.", "copy selection, clone, repeat", tool(ToolId.LASSO)),
         Feature("Copy and paste", Topic.SELECT, "Circle it with the lasso and tap Copy. Hold a finger on empty paper to paste there.", "paste image, long press, cut, copy between notebooks", tool(ToolId.LASSO)),
         Feature("Clipboard", Topic.SELECT, "The last 20 things you copied, in every notebook.", "clipboard history, copied, paste again, reuse", tool(ToolId.CLIPBOARD)),
@@ -96,7 +100,7 @@ object Features {
         // ---- Text, notes and pictures
         Feature("Text box", Topic.OBJECTS, "Draw a box on the page and type.", "type, typing, keyboard, font, bigger text, font size, bold, italic, underline, write text", tool(ToolId.TEXT)),
         Feature("Checkboxes in text", Topic.OBJECTS, "While typing in a text box, the checklist button adds boxes to tick.", "checklist, to do in note, tick box, bullet list", tool(ToolId.TEXT)),
-        Feature("Stickers and elements", Topic.OBJECTS, "Tap one to insert it, or hold and drag it to its place. Hold without dragging for favourites, names, tags and packs.", "sticker, library, elements, stamps, icons, svg, packs, callouts, badges, checkbox, labels", tool(ToolId.ELEMENTS)),
+        Feature("Stickers and elements", Topic.OBJECTS, "Tap one to insert it, or hold and drag it onto the page. Drag it onto another one to rearrange. The star keeps it in Favourites, and its ⋮ renames, moves or deletes it.", "rearrange stickers, reorder, delete sticker, favorite, sticker, library, elements, stamps, icons, svg, packs, callouts, badges, checkbox, labels", tool(ToolId.ELEMENTS)),
         Feature("Save to library", Topic.OBJECTS, "Circle something with the lasso, then More → Save to library. It stays there until you delete it.", "keep, reuse, own stickers, favourite drawing, save selection, element", tool(ToolId.LASSO)),
         Feature("Pictures", Topic.OBJECTS, "Insert from the gallery or the clipboard.", "image, photo, insert picture, gallery, camera, add image", tool(ToolId.IMAGE)),
         Feature("Crop a picture", Topic.OBJECTS, "Hold a finger on the picture, then Crop in the bar.", "cut image, trim photo, resize picture"),
@@ -108,7 +112,9 @@ object Features {
         Feature("Underline or strike through text", Topic.SELECT, "Hold a finger on a word, drag the handles, and tap Underline or Strikethrough. The line has your pen's colour.", "underline pdf, cross out, strikeout, strike out, line under words, mark text"),
         Feature("Handwriting that moves with its cell", Topic.OBJECTS, "What you write in a table's cell moves and resizes with the table. For older writing: lasso it, then Table → Attach to cell.", "write in table, attach, detach, ink in cells", tool(ToolId.TABLE)),
         Feature("Notes linked to a passage", Topic.OBJECTS, "Select text, or circle part of a page, and tap Add linked note.", "comment on text, annotate, linked note, margin note, footnote, remark"),
-        Feature("Tables", Topic.OBJECTS, "Tap or drag to place one. Tap a cell to type.", "grid, spreadsheet, rows, columns, cells", tool(ToolId.TABLE)),
+        Feature("Tables", Topic.OBJECTS, "Tap or drag to place one. Tap a cell to pick it, and again to type.", "grid, spreadsheet, rows, columns, cells", tool(ToolId.TABLE)),
+        Feature("Pick and merge cells", Topic.OBJECTS, "Drag over cells to pick them, or tap the bars along the top and left for a column or row. The bar can merge, split, colour or delete them.", "join cells, combine, unmerge, split cell, cell border, select row, select column", tool(ToolId.TABLE)),
+        Feature("More rows and columns", Topic.OBJECTS, "Drag the + at a table's corner to add or remove them, or tap it for one more.", "add row, add column, remove row, grow table, plus button", tool(ToolId.TABLE)),
 
         // ---- Pages and paper
         Feature("Paper colour", Topic.PAGES, "In the page template: white, black or any colour.", "black paper, dark paper, change paper, black background, page color, background colour, night paper, black page, yellow paper, cream", at(Spot.TEMPLATE)),
@@ -129,6 +135,7 @@ object Features {
         Feature("Export as pictures", Topic.PDF, "PNG pictures, also with a transparent background.", "png, image export, jpg, save as image, transparent", at(Spot.EXPORT)),
         Feature("Edit a PDF in its original file", Topic.PDF, "Switch it on in Settings, then open a PDF and choose Edit this file. Your writing is saved into it when you leave.", "write into pdf, save back to pdf, original file, same file, without importing, without exporting, annotate in place, overwrite pdf, source file", set("original_pdfs")),
         Feature("PDF outline", Topic.PDF, "The PDF's own chapters, in the page manager.", "table of contents, chapters, toc, sections, contents", at(Spot.PAGES)),
+        Feature("Open links with one tap", Topic.SEARCH, "On: tap anything you linked to go there. Off: a tap on the badge shows the link first.", "hyperlink tap, disable link tap, accidental link", set("notebooks_tap_links")),
         Feature("Links in PDFs", Topic.PDF, "A quick tap on a link opens it, or jumps to its place in the PDF.", "hyperlink, url, table of contents link, clickable", set("notebooks_pdf_links")),
         Feature("PDF and notes side by side", Topic.PDF, "Notes beside a PDF, or any two notebooks.", "split screen, two notes, split view, multi window, dual, notes next to pdf", at(Spot.SIDE_BY_SIDE)),
         Feature("Send to notes", Topic.PDF, "With notes beside a PDF: select its text or circle a part, then Send to notes.", "copy from pdf, extract, quote, clip pdf, excerpt", at(Spot.SIDE_BY_SIDE)),
@@ -139,7 +146,7 @@ object Features {
         Feature("Lock the zoom", Topic.VIEW, "Tap the zoom number after scrolling, then Lock zoom.", "zoom changes, stop zooming, fixed zoom, accidental zoom"),
         Feature("Go to a page", Topic.VIEW, "Tap the page number after scrolling, or open the page manager.", "jump to page, page number, find page", at(Spot.PAGES)),
         Feature("Night mode", Topic.VIEW, "Shows paper, writing and PDFs dark. Your saved colours don't change.", "dark mode pdf, invert colors, dark page, reading at night, eyes, dark notes", at(Spot.NIGHT)),
-        Feature("Black background in night mode", Topic.VIEW, "Pure black in place of dark grey.", "amoled, oled, true black, black night", set("appearance_night_black")),
+        Feature("Pure black night mode", Topic.VIEW, "Black pages and background in place of dark grey.", "amoled, oled, true black, black night, black background in night mode", set("appearance_night_black")),
         Feature("Darken pictures in night mode", Topic.VIEW, "Pictures are shown dark too.", "invert images, bright pictures at night", set("appearance_darken_pics")),
         Feature("View only", Topic.VIEW, "Locks the notebook, so nothing changes while you read.", "read only, reading mode, lock notebook, no editing, hide toolbar, prevent changes", at(Spot.VIEW_ONLY)),
         Feature("Tabs", Topic.VIEW, "Every open notebook gets a tab at the top. Hold one for more.", "multiple notebooks, open several, switch notes, tab bar", set("notebooks_tabs")),
@@ -151,7 +158,7 @@ object Features {
         Feature("Handwriting search", Topic.SEARCH, "Reads your handwriting on this tablet, so you can search it.", "find handwriting, recognition, ocr, index", set("hw_toggle")),
         Feature("Handwriting language", Topic.SEARCH, "The language your handwriting is read in.", "german, french, spanish, chinese, japanese, hindi, recognition language", set("hw_lang")),
         Feature("Highlights & notes list", Topic.SEARCH, "Every highlight, underlined passage, sticky note and bookmark in one list you can share.", "list of highlights, summary of highlights, all annotations, collect highlights, all comments", at(Spot.MARKS)),
-        Feature("Link to a page, notebook or website", Topic.SEARCH, "Circle something with the lasso, then Links → Link. A small badge opens it.", "link to another note, web address, url, email, backlink, internal link, connect notes, wiki link, obsidian, hyperlink note", tool(ToolId.LASSO)),
+        Feature("Link to a page, notebook or website", Topic.SEARCH, "Circle something with the lasso, then Links → Link. Tap it to go there, or hold it to change or remove the link.", "link to another note, web address, url, email, backlink, internal link, connect notes, wiki link, obsidian, hyperlink note", tool(ToolId.LASSO)),
         Feature("Related notes", Topic.SEARCH, "Links and shared words between this notebook and others.", "similar notes, backlinks, connections", at(Spot.RELATED)),
         Feature("Graph", Topic.SEARCH, "A map of your notebooks and what connects them. Tap one for its details, then follow its links, tags and key terms from there.", "mind map, network, knowledge graph, connections, obsidian", lib("GRAPH")),
         Feature("Summarize", Topic.SEARCH, "An AI summary of a page, a range or the whole notebook. Works on the tablet.", "summary, summarise, ai, key points, study notes, questions, quiz", at(Spot.SUMMARIZE)),
@@ -160,7 +167,7 @@ object Features {
         Feature("Claude and Gemini API keys", Topic.SEARCH, "Use your own key for better summaries.", "cloud ai, api key, anthropic, google ai, chatgpt", set("ai_cloud")),
 
         // ---- Recording, tasks and focus
-        Feature("Tape", Topic.STUDY, "Drag a strip over an answer. Tap to uncover or cover it, even in View only. Hover the pen to peek. Erase the strip to remove it. Exports and reopened notes show it covered.", "revision, hide answers, study, flashcards, mask, recall", tool(ToolId.TAPE)),
+        Feature("Tape", Topic.STUDY, "Drag a strip over an answer. Tap to uncover or cover it, even in View only. Hover the pen to peek. Erase the strip to remove it (with the eraser's Ink only off). Exports and reopened notes show it covered.", "revision, hide answers, study, flashcards, mask, recall", tool(ToolId.TAPE)),
         Feature("Audio recording", Topic.STUDY, "Record while you write, then tap a word to hear that moment.", "record lecture, microphone, voice, sound, audio notes, mic, playback", at(Spot.RECORD)),
         Feature("Pause a recording", Topic.STUDY, "Pause in the recording card or the notification, and go on in the same recording.", "pause recording, resume, break, stop for a moment", at(Spot.RECORD)),
         Feature("Bookmarks in a recording", Topic.STUDY, "While recording, tap the bookmark beside the red time; while playing, the one in the player. Its list jumps to them.", "mark a moment, timestamp, important moment, exam hint, flag, chapter", at(Spot.RECORD)),

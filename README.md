@@ -48,7 +48,7 @@ is about 47 MB; AI models are separate, optional downloads.
 - **Scroll with the pen** by dragging beside the page, with the pen, highlighter or sticky notes. On
   the page they work as usual
 - **Pen, highlighter, eraser**: each tool keeps its own colour, stroke widths you set as numbers, a partial or whole-stroke
-  eraser (it also erases shapes, and text word by word) that can grow while you rub fast, optional scribble-to-erase (scribble over
+  eraser (ink only to start with; switch that off and it also erases shapes, and text word by word) that can grow while you rub fast, optional scribble-to-erase (scribble over
   writing with the pen to remove it), pen colours that adapt to dark paper, a colour wheel for any colour, and colour palettes you
   can edit (the pencil beside the colours: remove, add or replace them). You choose what the eraser removes, such as
   only the highlighter; tables, pictures and sticky notes are safe until you switch them on.
@@ -59,17 +59,20 @@ is about 47 MB; AI models are separate, optional downloads.
   to six favourite pens and switch to one with a tap, or lasso your writing and change its pen
 - **Highlighter under the ink**: it always lies below your writing and a PDF's printed text, so text
   stays clear. A switch makes every highlight a straight line, exactly level or upright when nearly so
-- **Straight and steady lines**: keep the pen still at the end of a line and it turns straight, and a
-  slider evens out small shakes (off at first)
+- **Straight and steady lines**: keep the pen still at the end of a line and it turns straight. It shows
+  its angle, and locks to every 45°. A slider evens out small shakes (off at first)
 - **Insert space**: drag down to push everything below down, or up to close a gap, on pages and on the
   canvas. What no longer fits on a page goes to a new page right after it
-- **Shapes**: 33 of them in the shape tool's card: lines and arrows, flat shapes from triangle to heart, solids with their
-  hidden edges dashed, sine, cosine, parabola and cubic curves, 3D axes, braces and speech bubbles. Curves, connected
-  lines and polygons are drawn point by point: drag the first line, tap the next points, tap the last one again to finish
+- **Shapes**: 34 of them in the shape tool's card: lines and arrows, flat shapes from triangle to heart, solids with their
+  hidden edges dashed, sine, cosine, parabola and cubic curves, 2D and 3D axes, braces and speech bubbles. Curves, connected
+  lines and polygons are drawn point by point: drag the first line, tap the next points, tap the last one again to finish.
+  Any placed shape can be changed later: tap it and pull its dots (each ray of the axes, the ends, height and period of a
+  wave, the corners of a polygon, a rectangle's rounding), or change its colours, fill, line type and thickness. Dashed red
+  lines show when it lines up with something else, or is exactly as wide as high
 - **Text boxes typed right on the page**: draw a box and type (or write into it with the
   stylus), with fonts, any size, bold, italic, underline, strikethrough, alignment, colour and
   background
-- **Lasso** (freehand or rectangle): move, resize, rotate (with a live slider), flip horizontally or
+- **Lasso** (freehand or rectangle; with **Select on touch** it picks everything it so much as touches): move, resize, rotate (with a live slider), flip horizontally or
   vertically (typed text stays readable), duplicate, recolour, change thickness, pen or line style
   (dashed, dotted), copy, cut, paste, delete, screenshot. It can pick only some kinds of things, such as only handwriting. A short bar beside what you picked, with similar actions grouped in small menus
 - **Tidy up handwriting**: lasso your writing and pick Writing → Tidy up. Sloping lines become level, words get
@@ -111,14 +114,14 @@ is about 47 MB; AI models are separate, optional downloads.
   restart); tap one to paste it. **Press and hold** empty paper with a finger to paste there,
   whether it's ink or objects from Openink or a picture or text copied in another app; press and
   hold a picture or sticky note to select it
-- **Stickers and elements**: a library that keeps what you save with the lasso (writing, shapes, tables, pictures; it
+- **Stickers and elements** (star, rearrange, move or delete each one): a library that keeps what you save with the lasso (writing, shapes, tables, pictures; it
   stays editable) and pictures you import (PNG, WebP, simple SVG). Tap one to insert it or drag it to its place.
   Packs, favourites, names and tags keep it tidy; a pack can be saved as a file and opened on another tablet. Callouts,
   arrows, checkboxes and study labels are included. It's in the notes folder, but not synced to Drive
 - **Tables**: tap or drag with the table tool; header row and column, border width and colour, fill.
-  Tap a cell to type in it (rows grow with the text); press and hold, then drag, to pick cells and
-  colour them, make them bold, align them, insert or delete rows and columns. Add rows and columns
-  with the + at the corner, give every row or column the same size, resize from the corners, or
+  Tap a cell to pick it and again to type in it (rows grow with the text). Drag over cells, or tap the bars
+  along the top and left, to pick several, a row or a column: give them borders and colours, make them bold, align them,
+  merge or split them, insert or delete rows and columns. Drag the + at the corner to add or remove rows and columns, give every row or column the same size, resize from the corners, or
   select the table with the lasso to turn it, duplicate it or change its outer border; a text card
   sets size, font, style, alignment and colour for the table or picked cells. What you write in a cell by hand moves
   and resizes with it
@@ -241,7 +244,7 @@ is about 47 MB; AI models are separate, optional downloads.
   (MP3, WAV, FLAC, OGG, M4A). Sounds play during focus only and pause for breaks, for other apps'
   audio and when headphones are unplugged
 - **Links and graph**: link anything you pick with the lasso, or a text box, to a page or a place in this notebook, to
-  another notebook, or to a web or email address; a small badge opens it, with a way back. Links to pages and
+  another notebook, or to a web or email address; a tap anywhere on it opens the link, with a way back, and holding it changes or removes the link. Links to pages and
   addresses also work in an exported PDF. The library's **Graph** page draws your notebooks and
   what connects them: your links, tags and the **key terms** notes share, found on the tablet
   without AI. Tap one to see its details beside the graph and follow its links, tags and terms from
@@ -252,7 +255,7 @@ is about 47 MB; AI models are separate, optional downloads.
   the place; linked notes show the passage they're about. Tap one to jump there; filter by kind or
   colour, search, sort by page or newest, recolour or delete, name your bookmarks, and copy or share
   the list as text
-- **Night mode**: a moon button shows paper, ink and imported PDFs dark, on dark grey or pure black.
+- **Night mode**: a moon button shows paper, ink and imported PDFs dark, on dark grey or pure black (Settings → Appearance).
   Colours that read well on dark paper stay exactly as you picked them, dark ones are lightened;
   sticky notes, tables and other filled boxes keep their colour, dimmed. Dark PDF pages stay as they
   are. Saved colours don't change
