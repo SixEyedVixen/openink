@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.parthkinkar.openink.canvas.Brushes
 import io.github.parthkinkar.openink.canvas.PagedCanvasView
@@ -722,7 +723,7 @@ private fun SelectionActionBar(
 
 /** Confirms deleting pages: title, message, Cancel and a red Delete. */
 @Composable
-private fun PagesDeleteDialog(title: String, message: String, onDelete: () -> Unit, onDismiss: () -> Unit) {
+internal fun PagesDeleteDialog(title: String, message: String, onDelete: () -> Unit, onDismiss: () -> Unit) {
     val c = Oi.colors
     OiDialog(onDismiss, width = 440.dp) {
         Text(title, style = OiType.DialogTitle, color = c.text)
@@ -785,7 +786,7 @@ private fun BookmarkButton(bookmarked: Boolean, onClick: () -> Unit, modifier: M
 
 /** ⋮ button under a page thumbnail with the page's actions. */
 @Composable
-private fun PageActionsMenu(
+internal fun PageActionsMenu(
     number: Int,
     canDelete: Boolean,
     onInsertBefore: () -> Unit,
@@ -793,18 +794,33 @@ private fun PageActionsMenu(
     onDuplicate: () -> Unit,
     onSaveTemplate: () -> Unit,
     onDelete: () -> Unit,
+    size: Dp = 28.dp,
+    /** False (view only): just the entries that change nothing on the pages. */
+    editable: Boolean = true,
+    bookmarked: Boolean = false,
+    /** The Pages bar's own entries; the full page manager has other buttons for them. */
+    onTemplate: (() -> Unit)? = null,
+    onBookmark: (() -> Unit)? = null,
+    onAllPages: (() -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
-        OiIconButton(Sym.MoreVert, "Page actions", { open = true }, size = 28.dp, iconSize = 19.dp, background = Color.Transparent)
+        OiIconButton(Sym.MoreVert, "Page actions", { open = true }, size = size, iconSize = 19.dp, background = Color.Transparent)
         OiMenu(expanded = open, onDismiss = { open = false }, width = 216.dp) {
             OiMenuLabel("Page $number")
-            OiMenuItem("Insert page before", Sym.VerticalAlignTop, { open = false; onInsertBefore() })
-            OiMenuItem("Insert page after", Sym.VerticalAlignBottom, { open = false; onInsertAfter() })
-            OiMenuItem("Duplicate", Sym.ContentCopy, { open = false; onDuplicate() })
-            OiMenuItem("Save as template", Sym.NoteAdd, { open = false; onSaveTemplate() })
-            OiMenuDivider()
-            OiMenuItem("Delete", Sym.Delete, { open = false; onDelete() }, danger = true, enabled = canDelete)
+            if (editable) {
+                OiMenuItem("Insert page before", Sym.VerticalAlignTop, { open = false; onInsertBefore() })
+                OiMenuItem("Insert page after", Sym.VerticalAlignBottom, { open = false; onInsertAfter() })
+                OiMenuItem("Duplicate", Sym.ContentCopy, { open = false; onDuplicate() })
+                if (onTemplate != null) OiMenuItem("Page template", Sym.GridOn, { open = false; onTemplate() })
+            }
+            if (onBookmark != null) OiMenuItem(if (bookmarked) "Remove bookmark" else "Bookmark", if (bookmarked) Sym.Bookmark else Sym.BookmarkBorder, { open = false; onBookmark() })
+            if (editable) OiMenuItem("Save as template", Sym.NoteAdd, { open = false; onSaveTemplate() })
+            if (onAllPages != null) OiMenuItem("All pages", Sym.GridView, { open = false; onAllPages() })
+            if (editable) {
+                OiMenuDivider()
+                OiMenuItem("Delete", Sym.Delete, { open = false; onDelete() }, danger = true, enabled = canDelete)
+            }
         }
     }
 }

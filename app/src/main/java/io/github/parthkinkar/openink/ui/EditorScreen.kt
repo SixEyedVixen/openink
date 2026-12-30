@@ -582,14 +582,19 @@ fun EditorScreen(
     /** Pages picked in the page manager for "Export" (null = no dialog). */
     var exportPageIds by remember { mutableStateOf<Set<String>?>(null) }
     var showTemplateEditor by remember { mutableStateOf(false) }
+    /** The page the template editor is for, picked in the Pages bar (null: the page on screen). */
+    var templateFor by remember { mutableStateOf<String?>(null) }
+    /** The page to delete from the Pages bar, once confirmed. */
+    var deletingPage by remember { mutableStateOf<String?>(null) }
     /** The page being saved as a template of the user's own. */
     var templatePageId by remember { mutableStateOf<String?>(null) }
     var showPageManager by remember { mutableStateOf(false) }
     // The rail belongs to this notebook/pane. Remember the user's choice even when a
     // temporarily narrow pane cannot fit it; do not persist an automatic hide.
-    var pagesRailOpen by remember(notebookId) { mutableStateOf(false) }
-    var railPreferenceLoaded by remember(notebookId) { mutableStateOf(false) }
-    var railPages by remember(notebookId) { mutableStateOf<List<Page>>(emptyList()) }
+    // A tab kept in memory brings its bar with it, so nothing moves when it comes back.
+    var pagesRailOpen by remember(notebookId) { mutableStateOf(kept?.pagesBarOpen ?: false) }
+    var railPreferenceLoaded by remember(notebookId) { mutableStateOf(kept != null) }
+    var railPages by remember(notebookId) { mutableStateOf((kept?.surface as? PagedCanvasView)?.takeIf { kept.pagesBarOpen }?.pageList().orEmpty()) }
     var railThumbnailVersions by remember(notebookId) { mutableStateOf<Map<String, Long>>(emptyMap()) }
     // Main-thread counters only. The rail owns bitmap jobs; the editor tracks only
     // stable page identities and completed edits, not ink or preview bitmaps.
@@ -1035,19 +1040,18 @@ fun EditorScreen(
     val viewOnlyNow by rememberUpdatedState(viewOnly)
     LaunchedEffect(notebookId) {
         if (meta != null) app.settings.noteOpened(notebookId)
-        // A retained tab already owns its live view and zoom; only reload the
-        // tablet-local rail preference, not the retained canvas state.
-        val saved = withContext(DiskDispatcher) { app.viewStates.get(notebookId) }
+        // A kept tab still has its view, its zoom and its Pages bar.
         if (kept == null) {
+            val saved = withContext(DiskDispatcher) { app.viewStates.get(notebookId) }
             session.load()
             if (saved != null) {
                 zoomLocked = saved.zoomLocked
                 // Reopen where the notebook was left, unless a search result says where to go.
                 if (searchJump == null && taskJump == null && noteJump?.pageId == null && noteJump?.pageIndex == null && noteJump?.spot == null) surface.restoreView(saved)
             }
+            pagesRailOpen = surface is PagedCanvasView && saved?.pagesRailOpen == true
+            railPreferenceLoaded = true
         }
-        pagesRailOpen = surface is PagedCanvasView && saved?.pagesRailOpen == true
-        railPreferenceLoaded = true
         loaded = true
         split.loaded(pane.second, OpenPane(notebookId, surface, session::flush, { !viewOnlyNow }, { notesHidden }, { hideNotesNow(it) }))
         noteJump?.let { j -> if (j.pageId != null || j.pageIndex != null || j.spot != null) surface.post { showPlace(surface, j.pageId, j.pageIndex, j.spot) } }
@@ -1283,7 +1287,7 @@ fun EditorScreen(
         pane.ready.opened(notebookId, surface)
         onDispose {
             // Kept for its tab, or closed: that closes the PDF files and frees their bitmaps.
-            val leaving = ReadyNotebook.Kept(notebookId, surface, session, zoomLocked)
+            val leaving = ReadyNotebook.Kept(notebookId, surface, session, zoomLocked, pagesRailOpen)
             if (pane.second || !loaded || !pane.ready.keep(leaving)) leaving.close()
             OpenNotebooks.ids -= notebookId
             app.ai.requestIndex() // read what was written
@@ -1499,17 +1503,9 @@ fun EditorScreen(
     val paneHeight = with(density) { area.rect.height.toDp() }
     val railGap = 6.dp
     val railLeft = railBarChrome.left + railGap
-    // Native fast-scroll handle is 44 dp wide. Keep it in the remaining document
-    // lane (on either configured side); its flyout extends inward, never over rail.
-    val fastLane = if (settings.fastScroll) 52.dp else 0.dp
-    val availableForRailAndPaper = paneWidth - railLeft - railGap - railBarChrome.right - fastLane
-    // The canvas itself keeps two 20-dp desk margins. Leave positive, useful
-    // document space in both normal and narrow split panes before making a rail.
-    val railWidth = when {
-        availableForRailAndPaper >= 84.dp + 112.dp -> 84.dp
-        availableForRailAndPaper >= 64.dp + 112.dp -> 64.dp
-        else -> 0.dp
-    }
+    // The canvas itself keeps two 20-dp desk margins. The fast-scroll handle shows beside
+    // the rail while scrolling, over the paper's edge like it does without the rail.
+    val railWidth = PagesBarSize.of(paneWidth.value, (paneWidth - railLeft - railGap - railBarChrome.right).value).dp
     // The existing viewport chip may be top-right (bottom toolbar) or along the
     // bottom. Back-link and split pills also occupy that bottom lane. Keep the rail
     // out of it without moving those stock controls or changing their actions.
@@ -1529,9 +1525,9 @@ fun EditorScreen(
     val railDrawn = railInPane && !showPageManager
     val railEnd = railLeft + railWidth + railGap
     val chrome = if (railInPane) ChromeDp(
-        left = railEnd + if (settings.fastScrollOnLeft) fastLane else 0.dp,
+        left = railEnd,
         top = railBarChrome.top,
-        right = railBarChrome.right + if (settings.fastScrollOnLeft) 0.dp else fastLane,
+        right = railBarChrome.right,
         bottom = railBarChrome.bottom,
     ) else stockChrome
     LaunchedEffect(surface, chrome) {
@@ -1893,7 +1889,7 @@ fun EditorScreen(
             },
             onExport = { showExport = true },
             original = originalPdfHint(notebookId, onePdf = remember(loaded) { (surface as? PagedCanvasView)?.pdfCount() == 1 }), onOriginal = { showOriginal = true },
-            pageActions = { close -> PageActions(surface, viewportTick, close, onTemplate = { showTemplateEditor = true }, onSaveTemplate = { commitTyping(); templatePageId = it }, onConfirm = { commitTyping(); pageConfirm = it }) },
+            pageActions = { close -> PageActions(surface, viewportTick, close, onTemplate = { templateFor = null; showTemplateEditor = true }, onSaveTemplate = { commitTyping(); templatePageId = it }, onConfirm = { commitTyping(); pageConfirm = it }) },
             compact = compactClusters,
             record = RecordButtonUi(recordingNow, recordings.open) { commitTyping(); recordings.open = !recordings.open },
             tasksOpen = tasksPanel,
@@ -1930,6 +1926,7 @@ fun EditorScreen(
                     showPageManager = true
                 } else setPagesRail(!pagesRailOpen)
             }) else null,
+            pagesOpen = railInPane,
             onSettings = onOpenSettings,
             onSearch = {
                 commitTyping()
@@ -1973,7 +1970,7 @@ fun EditorScreen(
                     spot == Spot.FOLD && stickies.first + stickies.second == 0 -> say("There are no sticky notes here yet")
                     spot == Spot.PAGES -> showPageManager = true
                     spot == Spot.SLIM_PAGES -> setPagesRail(true)
-                    spot == Spot.TEMPLATE -> showTemplateEditor = true
+                    spot == Spot.TEMPLATE -> { templateFor = null; showTemplateEditor = true }
                     spot == Spot.EXPORT -> showExport = true
                     spot == Spot.MARKS -> { marksPanel = true; tasksPanel = false; relatedPanel = false; aiPanel = null }
                     spot == Spot.TASKS -> { tasksPanel = true; marksPanel = false; relatedPanel = false; aiPanel = null }
@@ -2015,8 +2012,17 @@ fun EditorScreen(
         // The slim bar uses its own clipped, pane-local rectangle over the canvas.
         // setChromeInsets reserves exactly this space, keeping document and all
         // existing coordinate-based overlays in the same native pane coordinate space.
-        if (railDrawn && surface is PagedCanvasView) {
+        if (railDrawn && surface is PagedCanvasView && railPages.isNotEmpty()) key(surface) {
             val currentId = remember(surface, viewportTick, railPages) { surface.currentPageId() }
+            /** Only a deliberate tap on the side being used changes its pages, never a palm. */
+            fun change(edit: () -> Unit) {
+                split.touched(pane.second, stylus = false)
+                if (!pane.active) return
+                commitTyping()
+                surface.editFromPagesBar(edit)
+            }
+            /** Adds a page and shows it, ready to write on. */
+            fun insert(at: Int) = change { surface.insertPage(at); surface.goToPage(at) }
             SlimPagesRail(
                 canvas = surface,
                 pages = railPages,
@@ -2034,6 +2040,21 @@ fun EditorScreen(
                 onOpenFullPages = {
                     split.touched(pane.second, stylus = false)
                     if (pane.active) { commitTyping(); showPageManager = true }
+                },
+                editable = !viewOnly,
+                onAddPage = { insert(surface.pageCount()) },
+                pageMenu = { page, number, size ->
+                    PageActionsMenu(
+                        number = number, canDelete = railPages.size > 1, size = size, editable = !viewOnly, bookmarked = page.bookmarked,
+                        onInsertBefore = { surface.indexOfPage(page.id).takeIf { it >= 0 }?.let { insert(it) } },
+                        onInsertAfter = { surface.indexOfPage(page.id).takeIf { it >= 0 }?.let { insert(it + 1) } },
+                        onDuplicate = { change { surface.indexOfPage(page.id).takeIf { it >= 0 }?.let { surface.duplicatePage(it); surface.goToPage(it + 1) } } },
+                        onTemplate = { change { templateFor = page.id; showTemplateEditor = true } },
+                        onBookmark = { change { surface.setBookmarked(surface.indexOfPage(page.id), !page.bookmarked) } },
+                        onSaveTemplate = { change { templatePageId = page.id } },
+                        onAllPages = { change { showPageManager = true } },
+                        onDelete = { change { deletingPage = page.id } },
+                    )
                 },
                 modifier = Modifier.align(AbsoluteAlignment.TopLeft)
                     .absoluteOffset { IntOffset(railLeft.roundToPx(), railTop.roundToPx()) }
@@ -2604,18 +2625,32 @@ fun EditorScreen(
             SavePageTemplateDialog(notebookId, id, save = { (surface as? PagedCanvasView)?.keepPage(id); session.flush() }, onDone = { templatePageId = null })
         }
 
+        deletingPage?.let { id ->
+            val pages = surface as? PagedCanvasView
+            val number = (pages?.indexOfPage(id) ?: -1) + 1
+            if (pages == null || number == 0) deletingPage = null
+            else PagesDeleteDialog(
+                title = "Delete page $number?",
+                message = "Page $number and everything on it will be deleted. You can undo this.",
+                onDelete = { pages.deletePage(pages.indexOfPage(id)); deletingPage = null },
+                onDismiss = { deletingPage = null },
+            )
+        }
+
         if (showTemplateEditor) {
+            /** The page picked in the Pages bar, or the one on screen. */
+            fun PagedCanvasView.templatePage() = templateFor?.let(::indexOfPage)?.takeIf { it >= 0 } ?: currentPageIndex()
             when (surface) {
-                is PagedCanvasView -> androidx.compose.runtime.CompositionLocalProvider(LocalPageBackground provides surface.currentOwnBackground()) { PageStyleEditor(
-                    initial = surface.currentPageStyle(),
+                is PagedCanvasView -> androidx.compose.runtime.CompositionLocalProvider(LocalPageBackground provides surface.currentOwnBackground(surface.templatePage())) { PageStyleEditor(
+                    initial = surface.currentPageStyle(surface.templatePage()),
                     forCanvas = false,
-                    pdfPage = surface.currentPageIsPdf(),
+                    pdfPage = surface.currentPageIsPdf(surface.templatePage()),
                     onApply = { style, all ->
-                        if (style.own.isEmpty()) { surface.applyStyle(style, all); viewportTick++ }
+                        if (style.own.isEmpty()) { surface.applyStyle(style, all, page = surface.templatePage()); viewportTick++ }
                         else scope.launch {
                             // The background goes into this notebook first.
                             val background = withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.templates.place(style, app.notebookStore.assetsDir(notebookId)) }.getOrNull() }
-                            surface.applyStyle(style, all, background)
+                            surface.applyStyle(style, all, background, surface.templatePage())
                             viewportTick++
                         }
                     },

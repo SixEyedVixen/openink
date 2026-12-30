@@ -164,6 +164,7 @@ object Sym {
     const val TableChart = "\uE265"
     const val TaskAlt = "\uE2E6"
     const val TextFields = "\uE262"
+    const val ThumbnailBar = "\uF734"
     const val Thunderstorm = "\uEBDB"
     const val Timer = "\uE425"
     const val Title = "\uE264"

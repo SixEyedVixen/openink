@@ -5,12 +5,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,9 +22,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -106,6 +111,26 @@ private fun visibleRailPages(state: LazyListState): Set<String> {
     }
 }
 
+/** The pages whose whole card shows (or as much of it as fits), so following never stops at half a picture. */
+private fun wholeRailPages(state: LazyListState): Set<String> {
+    val layout = state.layoutInfo
+    return layout.visibleItemsInfo.mapNotNullTo(mutableSetOf()) { item ->
+        if (item.size > 0 && railOverhang(layout, item) == 0) item.key as? String else null
+    }
+}
+
+/** How far to scroll until [item] shows whole: 0 when it does, or when it fills the bar anyway. */
+private fun railOverhang(layout: LazyListLayoutInfo, item: LazyListItemInfo): Int {
+    val top = item.offset - layout.viewportStartOffset
+    val bottom = item.offset + item.size - layout.viewportEndOffset
+    return when {
+        top < 0 && bottom > 0 -> 0
+        top < 0 -> maxOf(top, bottom)
+        bottom > 0 -> minOf(bottom, top)
+        else -> 0
+    }
+}
+
 private data class RailFollowSample(
     val pageId: String?,
     val index: SlimPagesIndex,
@@ -114,7 +139,7 @@ private data class RailFollowSample(
 )
 
 /**
- * Single-column page navigation, deliberately not another editor toolbar or page manager.
+ * The Pages bar: page pictures to jump with, a ⋮ menu for each page and "Add page" after the last.
  * The parent must give this its own allocated left-hand space, beside (not over) the
  * document viewport. The existing full manager is reached only through the top icon.
  * The parent can keep [listState] across toggles/full manager open-close and owns the
@@ -128,13 +153,19 @@ internal fun SlimPagesRail(
     thumbnailVersions: Map<String, Long>,
     onGoToPage: (String) -> Unit,
     onOpenFullPages: () -> Unit,
+    /** Off in view only: no "Add page", and nothing in the menus that changes pages. */
+    editable: Boolean,
+    onAddPage: () -> Unit,
+    /** The ⋮ of page [Page] with its number (1-based), as large as given. */
+    pageMenu: @Composable (Page, Int, Dp) -> Unit,
     modifier: Modifier = Modifier,
-    listState: LazyListState = rememberLazyListState(),
+    listState: LazyListState = rememberLazyListState(initialFirstVisibleItemIndex = pages.indexOfFirst { it.id == currentPageId }.coerceAtLeast(0)),
     railWidth: Dp = 84.dp,
 ) {
     val c = Oi.colors
-    val width = railWidth.coerceIn(56.dp, 84.dp)
-    val pictureWidth = minOf(56.dp, width - 22.dp)
+    val width = railWidth.coerceIn(PagesBarSize.NARROW.dp, PagesBarSize.WIDE.dp)
+    val wide = PagesBarSize.isWide(width.value)
+    val pictureWidth = PagesBarSize.picture(width.value).dp
     val pictureWidthPx = with(LocalDensity.current) { pictureWidth.roundToPx() }
 
     // A malformed duplicate ID must not create a duplicate lazy key or an ambiguous jump.
@@ -173,7 +204,7 @@ internal fun SlimPagesRail(
             RailFollowSample(
                 livePageId,
                 liveIndex,
-                visibleRailPages(listState),
+                wholeRailPages(listState),
                 pointerDown || (listState.isScrollInProgress && !following),
             )
         }.collect { sample ->
@@ -189,9 +220,11 @@ internal fun SlimPagesRail(
                         // Re-resolve against the live IDs if structure changed while waiting.
                         val pageId = sample.pageId ?: return@launch
                         val target = liveIndex.indexOf(pageId)
-                        if (!pointerDown && target != null && livePageId == pageId
-                            && pageId !in visibleRailPages(listState)) {
-                            listState.scrollToItem(target)
+                        if (!pointerDown && target != null && livePageId == pageId) {
+                            val layout = listState.layoutInfo
+                            val item = layout.visibleItemsInfo.firstOrNull { it.key == pageId }
+                            if (item == null) listState.scrollToItem(target)
+                            else listState.animateScrollBy(railOverhang(layout, item).toFloat())
                         }
                     } finally {
                         following = false
@@ -235,11 +268,16 @@ internal fun SlimPagesRail(
             },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            Modifier.fillMaxWidth().height(50.dp),
-            contentAlignment = Alignment.Center,
+        Row(
+            Modifier.fillMaxWidth().height(50.dp).padding(start = if (wide) 14.dp else 0.dp, end = if (wide) 6.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (wide) Arrangement.SpaceBetween else Arrangement.Center,
         ) {
-            OiIconButton(Sym.GridView, "Full Pages panel", onOpenFullPages, size = 40.dp, iconSize = 19.dp)
+            if (wide) Text(
+                "${(index.indexOf(currentPageId) ?: 0) + 1} / ${entries.size}",
+                style = OiType.Button.copy(fontSize = 14.sp), color = c.primary, maxLines = 1,
+            )
+            OiIconButton(Sym.GridView, "All pages", onOpenFullPages, size = 40.dp, iconSize = 19.dp)
         }
         Spacer(Modifier.fillMaxWidth().height(1.dp).background(c.outline))
 
@@ -266,7 +304,8 @@ internal fun SlimPagesRail(
                         thumbnail = null
                         return@LaunchedEffect
                     }
-                    delay(80)
+                    // Its first picture comes at once; while writing, it waits for a pause.
+                    delay(if (thumbnail == null) 80 else 600)
                     if (liveStamps[page.id] != stamp || livePictureWidthPx != pictureWidthPx) return@LaunchedEffect
                     thumbnailState.sync(liveIndex, liveStamps)
                     val key = thumbnailState.gate.request(
@@ -304,12 +343,34 @@ internal fun SlimPagesRail(
                     entry, current = currentPageId == page.id,
                     thumbnail = thumbnail,
                     pictureWidth = pictureWidth,
+                    wide = wide,
+                    menu = if (PagesBarSize.hasMenu(width.value)) ({ size -> pageMenu(page, entry.number, size) }) else null,
                     onClick = {
                         if (liveIndex.contains(page.id)) liveGoToPage(page.id)
                     },
                 )
             }
+            // Not a page id, so it never counts as a visible page.
+            if (editable) item(key = 0) { AddPageButton(wide, onAddPage) }
         }
+    }
+}
+
+@Composable
+private fun AddPageButton(wide: Boolean, onClick: () -> Unit) {
+    val c = Oi.colors
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClickLabel = "Add page", onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "Add page" }
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Box(Modifier.size(28.dp).background(c.primary, CircleShape), contentAlignment = Alignment.Center) {
+            SymIcon(Sym.Add, size = 19.dp, tint = c.onPrimary)
+        }
+        if (wide) Text("Add page", style = OiType.Button.copy(fontSize = 13.sp), color = c.primary, maxLines = 1)
     }
 }
 
@@ -319,11 +380,13 @@ private fun SlimRailCard(
     current: Boolean,
     thumbnail: ImageBitmap?,
     pictureWidth: Dp,
+    wide: Boolean,
+    menu: (@Composable (Dp) -> Unit)?,
     onClick: () -> Unit,
 ) {
     val c = Oi.colors
     val page = entry.page
-    val shape = RoundedCornerShape(7.dp)
+    val shape = RoundedCornerShape(if (wide) 12.dp else 7.dp)
     val nominalHeight = pictureWidth * 1.42f
     val ratio = (page.style.width / page.style.height)
         .takeIf { it.isFinite() && it > 0f } ?: 0.707f
@@ -345,7 +408,8 @@ private fun SlimRailCard(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.width(pictureWidth).height(nominalHeight),
+            // Large pictures of slides would leave a lot of empty room in an upright frame.
+            Modifier.width(pictureWidth).height(if (wide) paperHeight else nominalHeight),
             contentAlignment = Alignment.Center,
         ) {
             Box(
@@ -358,7 +422,7 @@ private fun SlimRailCard(
                     Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 }
                 if (page.bookmarked) {
-                    Canvas(Modifier.align(Alignment.TopEnd).size(width = 9.dp, height = 14.dp)) {
+                    Canvas(Modifier.align(Alignment.TopEnd).size(width = if (wide) 14.dp else 9.dp, height = if (wide) 21.dp else 14.dp)) {
                         val ribbon = Path().apply {
                             moveTo(0f, 0f)
                             lineTo(size.width, 0f)
@@ -372,15 +436,24 @@ private fun SlimRailCard(
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
+        val number: @Composable (Modifier) -> Unit = { m -> Text(
             "${entry.number}",
+            m,
             style = OiType.Button.copy(
                 fontSize = 11.5.sp,
                 fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
             ),
             color = if (current) c.primary else c.textMuted,
             maxLines = 1,
-        )
+        ) }
+        if (menu == null) number(Modifier.padding(top = 4.dp))
+        else Row(
+            Modifier.width(pictureWidth).height(if (wide) 36.dp else 28.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            number(Modifier.padding(start = if (wide) 6.dp else 2.dp))
+            menu(if (wide) 36.dp else 26.dp)
+        }
     }
 }

@@ -1,5 +1,6 @@
 package io.github.parthkinkar.openink
 
+import io.github.parthkinkar.openink.ui.PagesBarSize
 import io.github.parthkinkar.openink.ui.SlimPagesFollow
 import io.github.parthkinkar.openink.ui.SlimPagesIndex
 import io.github.parthkinkar.openink.ui.SlimPagesThumbnails
@@ -90,9 +91,9 @@ class SlimPagesRulesTest {
 
     @Test fun thumbnailsBoundBothPixelEdgesEvenForUnusuallyTallPages() {
         assertEquals(140, SlimPagesThumbnails.boundedWidth(140, 600f, 800f))
-        assertEquals(225, SlimPagesThumbnails.boundedWidth(1000, 600f, 800f))
-        assertEquals(300, SlimPagesThumbnails.boundedWidth(1000, 800f, 600f))
-        assertEquals(30, SlimPagesThumbnails.boundedWidth(140, 100f, 1000f))
+        assertEquals(360, SlimPagesThumbnails.boundedWidth(1000, 600f, 800f))
+        assertEquals(480, SlimPagesThumbnails.boundedWidth(1000, 800f, 600f))
+        assertEquals(48, SlimPagesThumbnails.boundedWidth(140, 100f, 1000f))
         assertNull(SlimPagesThumbnails.boundedWidth(140, 1f, 1000f))
         assertNull(SlimPagesThumbnails.boundedWidth(140, Float.NaN, 800f))
         assertNull(SlimPagesThumbnails.boundedWidth(140, 600f, 0f))
@@ -101,7 +102,7 @@ class SlimPagesRulesTest {
         assertNull(SlimPagesThumbnails.boundedWidth(140, Float.POSITIVE_INFINITY, 800f))
         val images = SlimPagesThumbnails()
         images.sync(pages)
-        assertNull(images.request("a", setOf("a"), 301))
+        assertNull(images.request("a", setOf("a"), 481))
     }
 
     @Test fun modifyingOnePageDoesNotInvalidateItsNeighbours() {
@@ -153,5 +154,22 @@ class SlimPagesRulesTest {
         assertTrue(images.accepts(after, visible, 140))
         images.sync(SlimPagesIndex(listOf("b", "b")))
         assertNull(images.request("b", visible, 140))
+    }
+
+    @Test fun barIsWideOnAWholeScreenAndSlimInHalfOfIt() {
+        assertEquals(164f, PagesBarSize.of(1386f, 1374f)) // tablet lying down
+        assertEquals(132f, PagesBarSize.of(866f, 854f)) // standing
+        assertEquals(84f, PagesBarSize.of(690f, 680f)) // half of side by side
+        assertEquals(64f, PagesBarSize.of(200f, 180f))
+        assertEquals(0f, PagesBarSize.of(170f, 150f))
+    }
+
+    @Test fun barNeverSqueezesThePaper() {
+        for (pane in 150..1600 step 10) {
+            val available = pane - 140f // toolbar on a side
+            val width = PagesBarSize.of(pane.toFloat(), available)
+            assertTrue(width == 0f || available - width >= 112f)
+            if (width > 0f) assertTrue(PagesBarSize.picture(width) in 40f..width - 22f)
+        }
     }
 }

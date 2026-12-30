@@ -1,5 +1,35 @@
 package io.github.parthkinkar.openink.ui
 
+/** How wide the Pages bar is, in dp. */
+internal object PagesBarSize {
+    const val WIDE = 164f
+    const val MEDIUM = 132f
+    const val SLIM = 84f
+    const val NARROW = 64f
+
+    /**
+     * For a [pane] (a whole notebook, or its side of two) with [available] dp left for the bar and
+     * the paper: page pictures you can read on a tablet lying down, a little smaller when it stands,
+     * and the slim bar in half a screen. 0: no room for the bar.
+     */
+    fun of(pane: Float, available: Float): Float = when {
+        pane >= 1000f && available >= WIDE + 400f -> WIDE
+        pane >= 760f && available >= MEDIUM + 400f -> MEDIUM
+        available >= SLIM + 112f -> SLIM
+        available >= NARROW + 112f -> NARROW
+        else -> 0f
+    }
+
+    /** The page picture in a bar of [width]. */
+    fun picture(width: Float): Float = if (isWide(width)) width - 24f else minOf(56f, width - 22f)
+
+    /** Room for the page count, page pictures of their own height and "Add page" in words. */
+    fun isWide(width: Float) = width >= MEDIUM
+
+    /** Room for ⋮ next to the page number. */
+    fun hasMenu(width: Float) = width >= SLIM
+}
+
 /**
  * Page IDs, not thumbnail list positions, identify navigation and rendering work.
  * Create a new index only when the page list changes; a viewport update doesn't rebuild it.
@@ -82,7 +112,7 @@ internal class SlimPagesThumbnails {
     companion object {
         /** The full manager uses 300px thumbnails. The slim rail never needs larger
          * pictures; constrain both edges for unusually long PDF pages too. */
-        const val MAX_EDGE_PX = 300
+        const val MAX_EDGE_PX = 480
 
         fun boundedWidth(requestedWidthPx: Int, pageWidth: Float, pageHeight: Float): Int? {
             if (requestedWidthPx <= 0 || !pageWidth.isFinite() || !pageHeight.isFinite()

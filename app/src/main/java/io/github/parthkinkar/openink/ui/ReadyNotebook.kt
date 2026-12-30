@@ -14,7 +14,7 @@ import io.github.parthkinkar.openink.sync.OpenNotebooks
  */
 class ReadyNotebook(private val context: Context) {
 
-    class Kept(val notebookId: String, val surface: InkSurfaceView, val session: EditorSession, val zoomLocked: Boolean) {
+    class Kept(val notebookId: String, val surface: InkSurfaceView, val session: EditorSession, val zoomLocked: Boolean, val pagesBarOpen: Boolean = false) {
         fun close() { (surface as? PagedCanvasView)?.pdfPages?.close() }
     }
 

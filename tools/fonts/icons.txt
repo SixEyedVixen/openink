@@ -177,3 +177,4 @@ ink_highlighter
 bookmark_add
 bookmarks
 fast_forward
+thumbnail_bar

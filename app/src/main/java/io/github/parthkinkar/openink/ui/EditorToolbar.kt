@@ -205,6 +205,8 @@ internal fun SideCluster(
     viewOnly: Boolean,
     stylusOnly: Boolean, onStylusOnly: (Boolean) -> Unit,
     onPages: (() -> Unit)?,
+    /** The Pages bar is open: its button is lit. */
+    pagesOpen: Boolean = false,
     onSettings: () -> Unit,
     onSearch: () -> Unit,
     onSummarize: () -> Unit,
@@ -242,7 +244,7 @@ internal fun SideCluster(
                             on = stylusOnly,
                         ) { onStylusOnly(!stylusOnly) }
                     }
-                    if (onPages != null) ClusterButton(Sym.GridView, "Pages", onClick = onPages)
+                    if (onPages != null) ClusterButton(Sym.ThumbnailBar, "Pages", on = pagesOpen, onClick = onPages)
                     ClusterButton(Sym.Search, "Search this notebook", onClick = onSearch)
                     ClusterButton(Sym.AutoAwesome, "Summarize", onClick = onSummarize)
                     if (!viewOnly) {
@@ -469,7 +471,7 @@ private fun LeftClusterPanel(
     }
     var picking by remember { mutableStateOf(false) }
     val tiles = buildList<@Composable (Modifier) -> Unit> {
-        if (onPages != null) add { m -> PanelTile(m, Sym.GridView, "Pages", pagesLabel ?: "Page manager", onPages) }
+        if (onPages != null) add { m -> PanelTile(m, Sym.ThumbnailBar, "Pages", pagesLabel ?: "Page manager", onPages) }
         add { m -> PanelTile(m, Sym.Search, "Search", "Find in note", onSearch) }
         add { m -> PanelTile(m, Sym.AutoAwesome, "Summarize", "AI summary", onSummarize) }
         if (onPages != null) add { m ->

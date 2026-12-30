@@ -189,6 +189,9 @@ is about 47 MB; AI models are separate, optional downloads.
   made in the folder aren't read back, and two tablets can't share one folder
 - **Pictures**: insert from the gallery, then move, resize, rotate and crop them, and give them a
   border, rounded corners or transparency
+- **Pages bar**: tap Pages for page pictures beside the paper. Tap one to go there; the bar follows
+  the page you're on. ⋮ under a picture inserts, copies, bookmarks or deletes that page or changes its
+  template, and Add page puts a new one at the end. By [ankitchanki](https://github.com/ankitchanki)
 - **Page organizer**: thumbnails of every page; drag to reorder, insert, duplicate, delete,
   bookmark, and select several at once
 - **Bookmarks with one tap**: tap the ribbon beside the page number. Bookmarked pages show a small red

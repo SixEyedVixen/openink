@@ -290,15 +290,17 @@ class PagedCanvasView(context: Context) : InkSurfaceView(context) {
         if (docY in top..bottom) 0f else minOf(abs(docY - top), abs(docY - bottom))
     }?.let { pages[it].page.id }
 
-    fun currentPageIsPdf(): Boolean = pages.getOrNull(currentPageIndex())?.page?.imported != null
+    fun indexOfPage(pageId: String): Int = pages.indexOfFirst { it.page.id == pageId }
+
+    fun currentPageIsPdf(index: Int = currentPageIndex()): Boolean = pages.getOrNull(index)?.page?.imported != null
 
     fun currentPageId(): String? = pages.getOrNull(currentPageIndex())?.page?.id
 
     /** Where the background of the own template on this page is, if it has one. */
-    fun currentOwnBackground(): Pair<java.io.File, PdfBackground>? =
-        pages.getOrNull(currentPageIndex())?.page?.pdf?.takeIf { it.templateId.isNotEmpty() }?.let { bg -> assetsDir?.let { it to bg } }
+    fun currentOwnBackground(index: Int = currentPageIndex()): Pair<java.io.File, PdfBackground>? =
+        pages.getOrNull(index)?.page?.pdf?.takeIf { it.templateId.isNotEmpty() }?.let { bg -> assetsDir?.let { it to bg } }
 
-    fun currentPageStyle(): PageStyle = pages.getOrNull(currentPageIndex())?.page?.style ?: PageStyle()
+    fun currentPageStyle(index: Int = currentPageIndex()): PageStyle = pages.getOrNull(index)?.page?.style ?: PageStyle()
 
     /** Scrolls so page [index] starts at the top of the free area. */
     fun goToPage(index: Int) {
@@ -306,6 +308,16 @@ class PagedCanvasView(context: Context) : InkSurfaceView(context) {
         offsetY = padTop + 8 * density - tops[index] * scale
         clampViewport()
         notifyUserScroll()
+    }
+
+    /**
+     * Changes the pages from the Pages bar, which stays beside the page while the user writes: the
+     * last ink lands first. False, and nothing happens, while a pen or finger is busy on the page.
+     */
+    fun editFromPagesBar(change: () -> Unit): Boolean {
+        if (!preparePageRailJump()) return false
+        change()
+        return true
     }
 
     /** Rail taps use stable page ids: resolve against the live order, not a stale thumbnail index.
@@ -664,10 +676,10 @@ class PagedCanvasView(context: Context) : InkSurfaceView(context) {
      * page's top-left corner (a smaller page can cut off ink near its edges). [background] is that of
      * the own template [style] names; without it, one that pages here already have is used.
      */
-    fun applyStyle(style: PageStyle, allPages: Boolean, background: PdfBackground? = null) {
+    fun applyStyle(style: PageStyle, allPages: Boolean, background: PdfBackground? = null, page: Int = currentPageIndex()) {
         val template = if (style.own.isEmpty()) null else background ?: pages.firstNotNullOfOrNull { p -> p.page.pdf?.takeIf { it.templateId == style.own } }
         val look = if (template == null) style.withoutOwn() else style
-        val current = currentPageIndex()
+        val current = page.coerceIn(0, pages.lastIndex.coerceAtLeast(0))
         val oldWidth = maxWidth
         val before = pages.associate { it.page.id to it.page }
         clearSelection()
