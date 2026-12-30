@@ -280,11 +280,14 @@ class InfiniteCanvasView(context: Context) : InkSurfaceView(context) {
 
     // ---- Drawing -----------------------------------------------------------------------------
 
-    override fun backgroundPainter(area: RectF): (Canvas, Float) -> Unit {
+    override fun backgroundPainter(area: RectF, asSeen: Boolean): (Canvas, Float) -> Unit {
         val style = style
+        val night = asSeen && nightOn(style.paperArgb)
         return { canvas, pxPerPt ->
-            canvas.drawColor(style.paperArgb)
-            PagePainter.drawPattern(canvas, style, area, pxPerPt)
+            NightMode.drawPaper(canvas, night, style) { paper ->
+                canvas.drawColor(paper.paperArgb)
+                PagePainter.drawPattern(canvas, paper, area, pxPerPt)
+            }
         }
     }
 

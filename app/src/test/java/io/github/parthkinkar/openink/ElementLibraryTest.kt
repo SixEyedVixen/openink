@@ -208,6 +208,8 @@ class ElementLibraryTest {
         assertEquals(listOf("s", "n", "web"), clean.map { it.id })
         assertNull((clean[1] as StickyElement).link)
         assertEquals(listOf("s"), (clean[2] as LinkMarkElement).members)
+        // The recording stays in the notebook too.
+        assertEquals(listOf(shape()), LibraryClean.elements(listOf(shape().copy(moment = io.github.parthkinkar.openink.audio.InkMark("rec", 5L)))))
     }
 
     @Test fun aBackupIsTakenIn() {

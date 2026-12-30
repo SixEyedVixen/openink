@@ -85,9 +85,37 @@ class ShapeGuessTest {
             assertEquals("a level base", right.y, left.y, 0.01f); assertEquals("the tip over its middle", (left.x + right.x) / 2, tip.x, 0.01f)
             assertTrue(tip.y < right.y && right.x > left.x)
             val h = guess(hand(seed, way(*(0..6).map { (it * PI / 3).let { a -> 80f * cos(a).toFloat() to 80f * sin(a).toFloat() } }.toTypedArray()), 1.2f))!!
-            assertEquals("$seed", ShapeKind.POLYGON, h.shape); assertEquals(6, ShapeOutlines.nodes(h).size)
+            assertEquals("$seed", ShapeKind.HEXAGON, h.shape); assertEquals("on a side", 0f, h.rotation, 0f); assertEquals(160f, h.width, 10f)
             val p = guess(hand(seed, way(40f to 0f, 200f to 0f, 160f to 90f, 0f to 90f, 38f to 4f)))!!
             assertEquals("$seed", ShapeKind.POLYGON, p.shape); assertEquals(4, ShapeOutlines.nodes(p).size)
+        }
+    }
+
+    /** Not closed, or drawn too far round, egg-shaped and shaky: still circles, every time. */
+    @Test fun carelessCircles() {
+        for (seed in 1L..40L) for (sweep in listOf(315f, 345f, 385f, 410f, -325f, -395f)) {
+            val c = guess(hand(seed, round(60f, 68f, seed * 37f, sweep), 4f))
+            assertNotNull("$seed $sweep", c)
+            assertEquals("$seed $sweep", ShapeKind.ELLIPSE, c!!.shape)
+            assertEquals("$seed $sweep: a circle", c.width, c.height, 0f); assertEquals(128f, c.width, 16f)
+        }
+    }
+
+    /** Six corners at uneven distances, the last side not quite closed: still hexagons, on a side or on a corner. */
+    @Test fun carelessHexagons() {
+        for (seed in 1L..40L) for (onCorner in listOf(false, true)) {
+            val r = Random(seed)
+            val corners = (0..5).map { i ->
+                val a = (i * 60f + (if (onCorner) 30f else 0f) + (r.nextFloat() - 0.5f) * 12f) * PI / 180
+                val d = 80f * (1f + (r.nextFloat() - 0.5f) * 0.14f)
+                d * cos(a).toFloat() to d * sin(a).toFloat()
+            }
+            val end = corners[5].let { (x, y) -> x + (corners[0].first - x) * 0.85f to y + (corners[0].second - y) * 0.85f }
+            val h = guess(hand(seed, way(*(corners + end).toTypedArray()), 2.5f))
+            assertNotNull("$seed $onCorner", h)
+            assertEquals("$seed $onCorner", ShapeKind.HEXAGON, h!!.shape)
+            assertEquals("$seed", if (onCorner) 90f else 0f, h.rotation, 0f)
+            assertEquals("$seed: even", h.width * 0.866f, h.height, h.width * 0.02f); assertEquals(160f, h.width, 22f)
         }
     }
 

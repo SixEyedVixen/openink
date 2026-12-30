@@ -5,6 +5,7 @@ import io.github.parthkinkar.openink.canvas.Brushes
 import io.github.parthkinkar.openink.canvas.InfiniteCanvasView
 import io.github.parthkinkar.openink.canvas.InkSurfaceView
 import io.github.parthkinkar.openink.canvas.PagedCanvasView
+import io.github.parthkinkar.openink.canvas.LinkMarks
 import io.github.parthkinkar.openink.model.NotebookKind
 import io.github.parthkinkar.openink.model.PageTemplate
 import io.github.parthkinkar.openink.storage.DiskDispatcher
@@ -50,11 +51,9 @@ class EditorSession(
             is PagedCanvasView -> {
                 val pages = withContext(DiskDispatcher) {
                     info.pages.map {
-                        PagedCanvasView.PageState(
-                            it,
-                            store.readStrokes(notebookId, it.id).toMutableList(),
-                            store.readPageElements(notebookId, it.id).toMutableList(),
-                        )
+                        val strokes = store.readStrokes(notebookId, it.id)
+                        val elements = LinkMarks.measured(store.readPageElements(notebookId, it.id), strokes, it.style.width)
+                        PagedCanvasView.PageState(it, strokes.toMutableList(), elements.toMutableList())
                     }
                 }
                 s.setPages(pages)

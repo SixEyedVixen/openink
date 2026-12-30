@@ -60,23 +60,31 @@ is about 47 MB; AI models are separate, optional downloads.
 - **Highlighter under the ink**: it always lies below your writing and a PDF's printed text, so text
   stays clear. A switch makes every highlight a straight line, exactly level or upright when nearly so
 - **Straight and steady lines**: keep the pen still at the end of a line and it turns straight. It shows
-  its angle, and locks to every 45°. A slider evens out small shakes (off at first)
-- **Hold to draw shapes**: keep the pen still at the end of a rough circle, box, triangle, diamond, polygon or arrow and it
-  turns into a neat shape. Keep the pen down to size it; afterwards it can be changed like any other shape
+  its angle, and locks to every 45°. Tap it with a finger later to pull its ends. A slider evens out small shakes (off at first)
+- **Hold to draw shapes**: keep the pen still at the end of a rough circle, box, triangle, diamond, hexagon, other polygon or arrow and it
+  turns into a neat shape. Keep the pen down to size it; afterwards it can be changed like any other shape.
+  The eraser and the lasso count these and held lines as handwriting
 - **Insert space**: drag down to push everything below down, or up to close a gap, on pages and on the
   canvas. What no longer fits on a page goes to a new page right after it
-- **Shapes**: 34 of them in the shape tool's card: lines and arrows, flat shapes from triangle to heart, solids with their
+- **Shapes**: 34 of them behind the + in the shape tool's bar: lines and arrows, flat shapes from triangle to heart, solids with their
   hidden edges dashed, sine, cosine, parabola and cubic curves, 2D and 3D axes, braces and speech bubbles. Curves, connected
   lines and polygons are drawn point by point: drag the first line, tap the next points, tap the last one again to finish.
   Any placed shape can be changed later: tap it and pull its dots (each ray of the axes, the ends, height and period of a
   wave, the corners of a polygon, a rectangle's rounding), or change its colours, fill and its opacity, line type and thickness. Dashed red
   lines show when it lines up with something else, or is exactly as wide as high
+- **Your own shape bar**: pin the shapes you use most, and hold and drag them, or the colours beside them, to
+  rearrange. Every kind of shape remembers its own colours, fill, opacity, line type, thickness and rounding, so the next
+  one is drawn that way at once
+- **Colour picker** for ink, shapes and tables: a grid, a spectrum or palettes, hex and RGB values, the last colours you
+  picked and a dropper that takes one from the page. Lines and fills of shapes and tables also have an opacity
 - **Text boxes typed right on the page**: draw a box and type (or write into it with the
   stylus), with fonts, any size, bold, italic, underline, strikethrough, alignment, colour and
   background
 - **Lasso** (freehand or rectangle; with **Select on touch** it picks everything it so much as touches): move, resize, rotate (with a live slider), flip horizontally or
   vertically (typed text stays readable), duplicate, recolour, change thickness, pen or line style
-  (dashed, dotted), copy, cut, paste, delete, screenshot. It can pick only some kinds of things, such as only handwriting. A short bar beside what you picked, with similar actions grouped in small menus
+  (dashed, dotted), line up, bring to front or back, lock, copy, cut, paste, delete. It can pick only some kinds of things, such as only handwriting. A short bar beside what you picked, with similar actions grouped in small menus
+- **Screenshot**: draw around any part of a page, or pick something first, and copy or share it as a picture, with the
+  paper or on a transparent background
 - **Tidy up handwriting**: lasso your writing and pick Writing → Tidy up. Sloping lines become level, words get
   about the same size and even gaps, and lines sit on the paper's ruled or grid lines. A slider sets
   how much, from as you wrote it to fully tidy. Your letters keep their own shapes

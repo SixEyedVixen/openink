@@ -16,7 +16,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
-import io.github.parthkinkar.openink.canvas.Flip
 import io.github.parthkinkar.openink.canvas.InkSurfaceView
 import io.github.parthkinkar.openink.canvas.LineStyle
 import io.github.parthkinkar.openink.canvas.ShapeOutlines
@@ -33,14 +32,24 @@ internal fun LineStyle.dashes(width: Float): PathEffect? = when (this) {
 
 /** Bar of the shape being changed: lasso it, colours, line type, thickness, own dots or frame, delete, more. */
 @Composable
-internal fun ShapeBar(surface: InkSurfaceView, shape: ShapeElement, colors: List<Color>, night: Boolean, onLasso: () -> Unit) {
+internal fun ShapeBar(surface: InkSurfaceView, shape: ShapeElement, colors: List<Color>, night: Boolean, more: MoreActions, onLasso: () -> Unit) {
+    if (shape.locked) {
+        LockedBar(
+            onUnlock = { surface.withShapeSelected { surface.lockSelection(false) } },
+            onCopy = { surface.withShapeSelected(more.onCopy) }, onScreenshot = { surface.withShapeSelected(more.onScreenshot) },
+        )
+        return
+    }
     val style = LineStyle.entries.firstOrNull { it.name == shape.lineStyle } ?: LineStyle.SOLID
     // Out of the way while a dot is being pulled.
     Box(Modifier.alpha(if (surface.draggingShape) 0.35f else 1f)) {
         ContextBar {
             ContextButton("Lasso the shape", onClick = onLasso) { tint -> SymIcon(Sym.LassoSelect, size = 20.dp, tint = tint) }
             ContextDivider()
-            ColourButton("Line colour", colors, current = shape.strokeArgb, night = night, onPick = { c -> if (c != null) surface.updateEditedShape { it.copy(strokeArgb = c) } }) {
+            ColourButton("Line colour", colors, current = shape.strokeArgb, night = night, onOpacity = { c, done ->
+                surface.previewEditedShape { it.copy(strokeArgb = c) }
+                if (done) surface.endShapePreview(commit = true)
+            }, onPick = { c -> if (c != null) surface.updateEditedShape { it.copy(strokeArgb = c) } }) {
                 Box(Modifier.size(20.dp).border(4.dp, Color(shape.strokeArgb).inkAt(night), CircleShape))
             }
             if (ShapeOutlines.fillable(shape.shape)) {
@@ -66,13 +75,7 @@ internal fun ShapeBar(surface: InkSurfaceView, shape: ShapeElement, colors: List
             ContextDivider()
             ContextButton(if (surface.shapeFrameShown) "Edit points" else "Resize and turn", selected = surface.shapeFrameShown, onClick = { surface.showShapeFrame(!surface.shapeFrameShown) }) { FrameIcon(it) }
             ContextSymButton(Sym.Delete, "Delete shape", danger = true) { surface.updateEditedShape { null } }
-            ContextMenuButton("More", "More", width = 220.dp, icon = { tint -> SymIcon(Sym.MoreHoriz, size = 20.dp, tint = tint) }) { close ->
-                OiMenuItem("Duplicate", Sym.ControlPointDuplicate, onClick = { close(); surface.duplicateEditedShape() })
-                OiMenuItem("Bring to front", Sym.ArrowUpward, onClick = { close(); surface.layerEditedShape(front = true) })
-                OiMenuItem("Send to back", Sym.ArrowDownward, onClick = { close(); surface.layerEditedShape(front = false) })
-                OiMenuItem("Flip horizontally", Sym.SwapHoriz, onClick = { close(); surface.updateEditedShape { Flip.element(it, true, it.cx, it.cy) as ShapeElement } })
-                OiMenuItem("Flip vertically", Sym.SwapVert, onClick = { close(); surface.updateEditedShape { Flip.element(it, false, it.cx, it.cy) as ShapeElement } })
-            }
+            MoreButton(surface, more, aligns = surface.editedShapeAligns(), layers = true) { action -> surface.withShapeSelected(action) }
         }
     }
 }

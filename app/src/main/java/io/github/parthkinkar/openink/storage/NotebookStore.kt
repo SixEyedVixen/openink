@@ -12,6 +12,7 @@ import io.github.parthkinkar.openink.audio.RecordingIndex
 import io.github.parthkinkar.openink.canvas.Brushes
 import io.github.parthkinkar.openink.canvas.InkCellBlock
 import io.github.parthkinkar.openink.canvas.InkLinkBlock
+import io.github.parthkinkar.openink.canvas.InkLockBlock
 import io.github.parthkinkar.openink.canvas.InkMarks
 import io.github.parthkinkar.openink.model.NotebookKind
 import io.github.parthkinkar.openink.model.Page
@@ -380,6 +381,7 @@ object StrokeCodec {
         InkDateBlock.write(out, strokes.map(InkMarks::dateOf))
         InkCellBlock.write(out, strokes.map(InkMarks::cellOf))
         InkLinkBlock.write(out, strokes.map(InkMarks::linkOf))
+        InkLockBlock.write(out, strokes.map(InkMarks::isLocked))
         out.flush()
     }
 
@@ -411,6 +413,7 @@ object StrokeCodec {
         for ((i, at) in InkDateBlock.read(data)) strokes.getOrNull(i)?.let { InkMarks.setDate(it, at) }
         for ((i, cell) in InkCellBlock.read(data)) strokes.getOrNull(i)?.let { InkMarks.setCell(it, cell) }
         for ((i, link) in InkLinkBlock.read(data)) strokes.getOrNull(i)?.let { InkMarks.setLink(it, link) }
+        for (i in InkLockBlock.read(data)) strokes.getOrNull(i)?.let { InkMarks.setLocked(it, true) }
         return strokes
     }
 }

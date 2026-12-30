@@ -62,12 +62,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -79,6 +78,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import io.github.parthkinkar.openink.canvas.Brushes
 import io.github.parthkinkar.openink.canvas.InkSurfaceView
+import io.github.parthkinkar.openink.canvas.Shot
+import io.github.parthkinkar.openink.canvas.ShotMath
 import io.github.parthkinkar.openink.model.TapeElement
 import io.github.parthkinkar.openink.model.TapeStyle
 import io.github.parthkinkar.openink.canvas.FavouritePen
@@ -86,6 +87,9 @@ import io.github.parthkinkar.openink.canvas.PenSpec
 import io.github.parthkinkar.openink.canvas.PenType
 import io.github.parthkinkar.openink.canvas.LineStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -139,6 +143,8 @@ fun SelectionActionBar(
     /** Swatches show night-mode colours; picking one still stores the real colour. */
     night: Boolean,
     onScreenshot: () -> Unit,
+    /** The corners keep the selection's proportions (More → Keep aspect ratio). */
+    aspect: Boolean, onAspect: (Boolean) -> Unit,
     onConvert: () -> Unit,
     onSummarize: () -> Unit,
     /** The nib a selection gets when it's changed to the calligraphy pen. */
@@ -157,7 +163,7 @@ fun SelectionActionBar(
     onLink: (() -> Unit)? = null,
     /** Set when the selection already is a link: its badge, and what to do with it. */
     link: SelectedLink? = null,
-    /** More → Save to library (null hides it). */
+    /** More → Add to library (null hides it). */
     onKeep: (() -> Unit)? = null,
     /** Set when the selection is one table: switch to the table's own selection. */
     onTable: (() -> Unit)? = null,
@@ -167,6 +173,14 @@ fun SelectionActionBar(
     // One slider pill at a time, just above the bar; the selection changes live while sliding and
     // the whole slide is one undo step.
     val context = LocalContext.current
+    fun copy() {
+        surface.copySelection()
+        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+    }
+    if (revision >= 0 && surface.selectionLocked()) {
+        LockedBar(onUnlock = { surface.lockSelection(false) }, onCopy = ::copy, onScreenshot = onScreenshot)
+        return
+    }
     var slider by remember { mutableStateOf<BarSlider?>(null) }
     var value by remember { mutableFloatStateOf(0f) }
     DisposableEffect(surface) {
@@ -347,21 +361,16 @@ fun SelectionActionBar(
                 GroupAction("Flip horizontally", Sym.SwapHoriz) { closeSlider(); surface.flipSelection(horizontal = true) },
                 GroupAction("Flip vertically", Sym.SwapVert) { closeSlider(); surface.flipSelection(horizontal = false) },
             ))
-            ContextSymButton(Sym.ContentCopy, "Copy") {
-                closeSlider()
-                surface.copySelection()
-                Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-            }
+            ContextSymButton(Sym.ContentCopy, "Copy") { closeSlider(); copy() }
             ContextSymButton(Sym.ControlPointDuplicate, "Duplicate") { closeSlider(); surface.duplicateSelection() }
             ContextSymButton(Sym.Delete, "Delete selection", danger = true) { surface.deleteSelection() }
 
             ContextDivider()
 
-            ContextMenuButton("More", "More", width = 200.dp, icon = { tint -> SymIcon(Sym.MoreHoriz, size = 20.dp, tint = tint) }) { close ->
-                OiMenuItem("Cut", Sym.ContentCut, onClick = { surface.cutSelection(); close() })
-                if (onKeep != null) OiMenuItem("Save to library", Sym.Widgets, onClick = { closeSlider(); close(); onKeep() })
-                OiMenuItem("Screenshot", Sym.Screenshot, onClick = { close(); onScreenshot() })
-            }
+            MoreButton(
+                surface, MoreActions(aspect, onAspect, link?.onEdit ?: onLink, linked = link != null, onKeep, onScreenshot, ::copy),
+                aligns = revision >= 0 && surface.selectionAligns(), layers = revision >= 0 && surface.selectionLayers(), before = ::closeSlider,
+            )
         }
     }
 }
@@ -436,102 +445,100 @@ fun RotateDialog(onRotate: (Float) -> Unit, onDismiss: () -> Unit) {
     }
 }
 
+/** A finished picture, what it was made with, and whether what's in it is mostly light. */
+private class ShotPicture(val bitmap: Bitmap, val freeform: Boolean, val background: Boolean, val light: Boolean)
+
 /**
- * Picture of the selection with a background toggle, plus Copy (image to the system clipboard) and
- * Share (Android share sheet).
+ * Picture of a part of the page or of the selection: cut out along its outline or as a rectangle, with
+ * the paper or see-through; then Copy (to the system clipboard) or Share (Android share sheet).
  */
 @Composable
-fun ScreenshotDialog(surface: InkSurfaceView, onDismiss: () -> Unit) {
+internal fun ScreenshotDialog(surface: InkSurfaceView, shot: Shot, includeBackground: Boolean, onBackground: (Boolean) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val c = Oi.colors
-    var includeBackground by remember { mutableStateOf(true) }
-    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
-
-    LaunchedEffect(includeBackground) {
-        bitmap = null
-        val job = surface.selectionImageJob(includeBackground) ?: return@LaunchedEffect
-        bitmap = withContext(Dispatchers.Default) { job(screenshotRenderer) }
+    var freeform by remember(shot) { mutableStateOf(shot.drawn) }
+    // The last picture stays until the next one is ready.
+    var picture by remember(shot) { mutableStateOf<ShotPicture?>(null) }
+    LaunchedEffect(shot, freeform, includeBackground) {
+        val job = surface.shotImage(shot, freeform, includeBackground)
+        val (free, background) = freeform to includeBackground
+        picture = withContext(Dispatchers.Default) { renderingShot.withLock { job(screenshotRenderer) }.let { ShotPicture(it, free, background, looksLight(it)) } }
     }
+    val ready = picture?.takeIf { it.freeform == freeform && it.background == includeBackground }?.bitmap
 
     OiDialog(onDismiss = onDismiss, width = 480.dp, gap = 16.dp) {
-        DlgTitle("Screenshot of selection", Sym.Screenshot)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            DlgTitle("Screenshot", Sym.Screenshot)
+            TextSegmented(listOf("Freeform", "Rectangle"), if (freeform) 0 else 1) { freeform = it == 0 }
+        }
         val shape = RoundedCornerShape(16.dp)
         Box(
             Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 400.dp).clip(shape).background(c.desk).border(1.dp, c.outline, shape),
             contentAlignment = Alignment.Center,
         ) {
-            // Squares only mean something when the picture is see-through.
-            if (!includeBackground) Checkerboard(Modifier.matchParentSize())
-            val image = bitmap
-            if (image == null) {
+            val shown = picture
+            // Squares only mean something where the picture is see-through; dark ones let light ink be seen.
+            if (shown != null && (!shown.background || shown.freeform)) Canvas(Modifier.matchParentSize()) { drawCheckers(10.dp.toPx(), dark = shown.light) }
+            if (shown == null) {
                 DlgSpinner(28.dp, 3.dp)
             } else {
                 Image(
-                    image.asImageBitmap(), contentDescription = "Selection preview",
+                    shown.bitmap.asImageBitmap(), contentDescription = "Screenshot preview",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.padding(if (includeBackground) 0.dp else 12.dp).heightIn(max = 400.dp),
+                    modifier = Modifier.padding(if (shown.background && !shown.freeform) 0.dp else 12.dp).heightIn(max = 400.dp),
                 )
             }
         }
         DlgSwitchRow(
             "Include background",
-            if (includeBackground) "Paper and its lines are included." else "Only the ink, on a transparent background.",
-            includeBackground, { includeBackground = it },
+            if (includeBackground) "Paper and its lines are included." else "Only what's on the page, on a transparent background.",
+            includeBackground, onBackground,
         )
         DlgActions(start = { DlgButton("Close", onDismiss, DlgKind.Quiet) }) {
-            DlgButton("Copy", { bitmap?.let { copyImage(context, it) } }, DlgKind.Secondary, sym = Sym.ContentCopy, enabled = bitmap != null)
-            DlgButton("Share", { bitmap?.let { shareImage(context, it) } }, DlgKind.Primary, sym = Sym.Share, enabled = bitmap != null)
+            DlgButton("Copy", { ready?.let { scope.launch { copyImage(context, it) } } }, DlgKind.Secondary, sym = Sym.ContentCopy, enabled = ready != null)
+            DlgButton("Share", { ready?.let { scope.launch { shareImage(context, it) } } }, DlgKind.Primary, sym = Sym.Share, enabled = ready != null)
         }
     }
 }
 
 private val screenshotRenderer by lazy { Brushes.createOffscreenRenderer() }
+/** One picture at a time: they share the renderer. */
+private val renderingShot = Mutex()
 
-/** Grey-and-white squares, the usual way to show "this part is transparent". */
-@Composable
-private fun Checkerboard(modifier: Modifier) {
-    Canvas(modifier) {
-        val cell = 10.dp.toPx()
-        drawRect(Color.White)
-        var y = 0f
-        var row = 0
-        while (y < size.height) {
-            var x = if (row % 2 == 0) 0f else cell
-            while (x < size.width) {
-                drawRect(Color(0xFFE5E8F0), Offset(x, y), Size(cell, cell))
-                x += cell * 2
-            }
-            y += cell
-            row++
-        }
-    }
+/** Looks at some rows of [picture], which is enough to tell. */
+private fun looksLight(picture: Bitmap): Boolean {
+    val rows = minOf(picture.height, 160)
+    val pixels = IntArray(picture.width * rows)
+    for (i in 0 until rows) picture.getPixels(pixels, i * picture.width, picture.width, 0, i * picture.height / rows, picture.width, 1)
+    return ShotMath.mostlyLight(pixels)
 }
 
 /** Writes [bitmap] to the share folder and returns a content:// link other apps can read. */
-private fun exportPng(context: Context, bitmap: Bitmap): Uri {
+private suspend fun exportPng(context: Context, bitmap: Bitmap): Uri = withContext(Dispatchers.IO) {
     val dir = File(context.cacheDir, "shared").apply { mkdirs() }
     // Old exports are only needed while another app reads them; keep the folder small.
     dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 60 * 60 * 1000 }?.forEach { it.delete() }
-    val file = File(dir, "selection-${System.currentTimeMillis()}.png")
+    val file = File(dir, "screenshot-${System.currentTimeMillis()}.png")
     file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-    return FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    FileProvider.getUriForFile(context, "${context.packageName}.files", file)
 }
 
-private fun copyImage(context: Context, bitmap: Bitmap) {
+private suspend fun copyImage(context: Context, bitmap: Bitmap) {
     val uri = exportPng(context, bitmap)
     val clipboard = context.getSystemService(ClipboardManager::class.java)
-    clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, "Selection", uri))
-    Toast.makeText(context, "Image copied", Toast.LENGTH_SHORT).show()
+    clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, "Screenshot", uri))
+    Toast.makeText(context, "Copied to clipboard.", Toast.LENGTH_SHORT).show()
 }
 
-private fun shareImage(context: Context, bitmap: Bitmap) {
+private suspend fun shareImage(context: Context, bitmap: Bitmap) {
     val uri = exportPng(context, bitmap)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "image/png"
         putExtra(Intent.EXTRA_STREAM, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    context.startActivity(Intent.createChooser(send, "Share selection"))
+    context.startActivity(Intent.createChooser(send, "Share screenshot"))
 }
 
 /** Places a popup centred just above its anchor (the selection bar), kept on screen. */

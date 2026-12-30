@@ -25,6 +25,7 @@ import io.github.parthkinkar.openink.canvas.PdfPageSource
 import io.github.parthkinkar.openink.canvas.PdfTones
 import io.github.parthkinkar.openink.canvas.StickyFold
 import io.github.parthkinkar.openink.canvas.SelectionMath
+import io.github.parthkinkar.openink.canvas.LinkMarks
 import io.github.parthkinkar.openink.model.Element
 import io.github.parthkinkar.openink.model.LinkBox
 import io.github.parthkinkar.openink.model.LinkMarkElement
@@ -381,7 +382,8 @@ object PdfExporter {
         val dark = PdfTones.isDark(store.assetsDir(id), bg) ?: (options.includeBackground && NightMode.isDarkPaper(style.paperArgb))
         page.source?.let { PagePainter.drawSource(canvas, it.number, dark, link = backTo) }
         canvas.restoreToCount(paper)
-        drawContent(canvas, m, store.readPageElements(id, page.id), store.readStrokes(id, page.id), renderer, pictures, dark, linked, page.id)
+        val strokes = store.readStrokes(id, page.id)
+        drawContent(canvas, m, LinkMarks.measured(store.readPageElements(id, page.id), strokes, page.style.width), strokes, renderer, pictures, dark, linked, page.id)
         canvas.restoreToCount(sheet)
     }
 

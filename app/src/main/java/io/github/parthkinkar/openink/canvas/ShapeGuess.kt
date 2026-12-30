@@ -10,10 +10,11 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Which shape a pen stroke was meant to be, for holding the pen still at its end: circle, ellipse,
- * triangle, rectangle, square, diamond, other shapes with up to eight corners, or an arrow. Straight
+ * triangle, rectangle, square, diamond, hexagon, other shapes with up to eight corners, or an arrow. Straight
  * lines are [StraightLines]' business. Plain maths, unit-tested.
  */
 object ShapeGuess {
@@ -27,22 +28,176 @@ object ShapeGuess {
         val path = evenly(List(n) { ShapePoint(xs[it], ys[it]) }, SAMPLES)
         if (path.size < SAMPLES) return null
         val size = max(path.maxOf { it.x } - path.minOf { it.x }, path.maxOf { it.y } - path.minOf { it.y })
-        if (size < minSize) return null
-        val loop = loop(path) ?: return arrow(path, minSize, like)
+        if (size < minSize * LEAST_ROUND) return null
+        val loop = loop(path) ?: return if (size < minSize) null else arrow(path, minSize, like)
         return closed(loop, like)
     }
 
     private const val SAMPLES = 128
 
+    /** Closed shapes may be this much smaller than lines and arrows. */
+    private const val LEAST_ROUND = 0.7f
+
     // ---- Closed shapes ----------------------------------------------------------------------------
 
+    /**
+     * What a closed line was meant to be. Two things tell: how far it is all in all from a circle and
+     * from even shapes with three to six corners ([Look], which a stretched or wobbly shape doesn't
+     * mislead), and the corners that can be seen in it. Circles and hexagons are the easiest to miss
+     * by hand and to take for each other, so either is taken when it's closest, however uneven it is.
+     */
     private fun closed(loop: List<ShapePoint>, like: ShapeElement): ShapeElement? {
         val size = diagonal(loop)
-        val corners = corners(loop, size)
-        if (corners != null && corners.points.size in 3..8 && corners.bend < MOST_BEND && corners.error < 0.03f * size) {
-            polygon(corners.points, like)?.let { return it }
+        val look = look(loop)
+        val seen = corners(loop, size)?.takeIf { it.points.size in 3..8 && it.bend < MOST_BEND && it.error < 0.04f * size }
+        val count = seen?.points?.size ?: 0
+        val clean = seen != null && seen.error < 0.022f * size
+        // Three or four clear corners: nothing else looks like that.
+        if (seen != null && clean && count <= 4) return polygon(seen.points, like)
+        if (look != null) {
+            val six = look.even(6)
+            val five = look.even(5)
+            val fewer = min(look.even(3).error, look.even(4).error)
+            // Five clear corners that aren't even: a house, say.
+            val uneven = clean && count == 5 && min(look.round, min(five.error, six.error)) > 0.045f
+            // Corners speak for a hexagon, also if one was missed or is too many.
+            val hexagon = six.error * if (count in 5..7) 0.8f else 1.05f
+            val pentagon = five.error * if (count == 5) 0.9f else 1.15f
+            val most = if (count == 6) 0.1f else 0.07f
+            if (!uneven && hexagon < min(look.round, min(fewer, pentagon)) && six.error < most) return hexagon(look, six, like)
+            // Seven and eight corners are nearly a circle: only when they are really there.
+            val many = clean && count >= 7 && look.even(count).error < 0.6f * look.round
+            if (!uneven && !many && look.round < min(fewer, pentagon) && look.round < MOST_OFF) ellipse(loop, size, like)?.let { return it }
+            if (seen == null) {
+                val best = listOf(look.even(3), look.even(4), five).minBy { it.error }
+                if (best.error < 0.06f && best.error < look.round) return polygon(look.corners(best), like)
+            }
         }
+        if (seen != null) return polygon(seen.points, like)
         return ellipse(loop, size, like)
+    }
+
+    /** How uneven a circle may be, as a share of its radius (on average). */
+    private const val MOST_OFF = 0.1f
+
+    /** An even shape laid over a line: with [count] corners, one of them at [first] degrees, [radius] from the middle; [error] as in [Look.round]. */
+    private class Even(val count: Int, val first: Float, val radius: Float, val error: Float)
+
+    /**
+     * A closed line seen without its stretch: moved and stretched so that it's equally wide all ways.
+     * Then every ellipse is a circle, every triangle an even one and every parallelogram a square.
+     * [c] is its middle on the page and [xx], [xy], [yy] the stretch that leads back there;
+     * [major] and [minor] are the longest and shortest stretch, [tilt] the longest one's direction.
+     */
+    private class Look(
+        private val angles: FloatArray, private val radii: FloatArray,
+        val c: ShapePoint, private val xx: Float, private val xy: Float, private val yy: Float,
+        val major: Float, val minor: Float, val tilt: Float,
+    ) {
+        private val mean = radii.average().toFloat()
+
+        /** How far it is from a circle on average, as a share of the radius. */
+        val round = radii.map { abs(it - mean) }.average().toFloat() / mean
+
+        private val found = HashMap<Int, Even>()
+
+        /** The even shape with [count] corners that fits best, whichever way it's turned. */
+        fun even(count: Int): Even = found.getOrPut(count) {
+            val step = 360f / count
+            var best = Even(count, 0f, mean, Float.MAX_VALUE)
+            val sides = FloatArray(radii.size)
+            for (turn in 0 until TURNS) {
+                val first = step * turn / TURNS
+                for (i in radii.indices) {
+                    val x = ((angles[i] - first) % step + step) % step - step / 2
+                    sides[i] = 1f / cos(x * PI / 180).toFloat()
+                }
+                val scale = mean / sides.average().toFloat()
+                var off = 0f
+                for (i in radii.indices) off += abs(radii[i] - scale * sides[i])
+                val error = off / radii.size / mean
+                if (error < best.error) best = Even(count, first, scale / cos(step / 2 * PI / 180).toFloat(), error)
+            }
+            best
+        }
+
+        /** The corners of [e] on the page. */
+        fun corners(e: Even): List<ShapePoint> = List(e.count) { i ->
+            val a = (e.first + i * 360f / e.count) * PI / 180
+            val x = e.radius * cos(a).toFloat()
+            val y = e.radius * sin(a).toFloat()
+            ShapePoint(c.x + xx * x + xy * y, c.y + xy * x + yy * y)
+        }
+
+        private companion object { const val TURNS = 60 }
+    }
+
+    private fun look(loop: List<ShapePoint>): Look? {
+        // The middle and spread of the area inside, which wobbles and corners hardly change.
+        val m = middle(loop.dropLast(1))
+        var area = 0.0
+        var sx = 0.0; var sy = 0.0
+        var sxx = 0.0; var syy = 0.0; var sxy = 0.0
+        for ((p, q) in loop.zipWithNext()) {
+            val ax = (p.x - m.x).toDouble(); val ay = (p.y - m.y).toDouble()
+            val bx = (q.x - m.x).toDouble(); val by = (q.y - m.y).toDouble()
+            val cross = ax * by - bx * ay
+            area += cross / 2
+            sx += (ax + bx) * cross / 6; sy += (ay + by) * cross / 6
+            sxx += (ax * ax + ax * bx + bx * bx) * cross / 12
+            syy += (ay * ay + ay * by + by * by) * cross / 12
+            sxy += (ax * by + 2 * ax * ay + 2 * bx * by + bx * ay) * cross / 24
+        }
+        if (area <= 0.0) return null
+        val cx = sx / area; val cy = sy / area
+        val vxx = sxx / area - cx * cx; val vyy = syy / area - cy * cy; val vxy = sxy / area - cx * cy
+        val half = (vxx + vyy) / 2
+        val apart = hypot((vxx - vyy) / 2, vxy)
+        if (half - apart <= 0.0025 * (half + apart)) return null // next to flat
+        // A circle's radius is twice its spread.
+        val major = 2 * sqrt(half + apart)
+        val minor = 2 * sqrt(half - apart)
+        val tilt = 0.5 * atan2(2 * vxy, vxx - vyy)
+        val u = cos(tilt); val v = sin(tilt)
+        val flat = loop.map {
+            val x = it.x - m.x - cx; val y = it.y - m.y - cy
+            val along = (x * u + y * v) / major; val across = (y * u - x * v) / minor
+            ShapePoint((along * u - across * v).toFloat(), (along * v + across * u).toFloat())
+        }
+        val even = evenly(flat, SAMPLES)
+        if (even.size < SAMPLES) return null
+        val points = even.dropLast(1)
+        return Look(
+            FloatArray(points.size) { Math.toDegrees(atan2(points[it].y, points[it].x).toDouble()).toFloat() },
+            FloatArray(points.size) { hypot(points[it].x, points[it].y) },
+            ShapePoint((m.x + cx).toFloat(), (m.y + cy).toFloat()),
+            (major * u * u + minor * v * v).toFloat(), ((major - minor) * u * v).toFloat(), (major * v * v + minor * u * u).toFloat(),
+            major.toFloat(), minor.toFloat(), Math.toDegrees(tilt).toFloat(),
+        )
+    }
+
+    /** A hexagon standing on a side or on a corner, whichever is nearer. An even one, unless it was clearly drawn wide or tall. */
+    private fun hexagon(look: Look, six: Even, like: ShapeElement): ShapeElement {
+        val onCorner = abs(within(six.first * 6) / 6) > 15f
+        val high = sqrt(3f) * six.radius
+        if (look.minor > 0.76f * look.major) {
+            val by = sqrt(look.major * look.minor)
+            return like.copy(
+                cx = look.c.x, cy = look.c.y, width = 2 * six.radius * by, height = high * by,
+                rotation = if (onCorner) 90f else 0f, shape = ShapeKind.HEXAGON, points = emptyList(),
+            )
+        }
+        val upright = abs(look.tilt) > 45f
+        val lean = if (upright) 90f - abs(look.tilt) else abs(look.tilt)
+        // Wide and slanting: its corners as they are.
+        if (lean > 15f) return nodes(ShapeKind.POLYGON, level(look.corners(six)), like)
+        val across = if (upright) look.minor else look.major
+        val down = if (upright) look.major else look.minor
+        return like.copy(
+            cx = look.c.x, cy = look.c.y,
+            width = 2 * six.radius * if (onCorner) down else across, height = high * if (onCorner) across else down,
+            rotation = if (onCorner) 90f else 0f, shape = ShapeKind.HEXAGON, points = emptyList(),
+        )
     }
 
     /** The part of [path] that goes once round, without the ends sticking out past where they meet; null if it doesn't close. */
@@ -52,15 +207,15 @@ object ShapeGuess {
         var to = n - 1
         var gap = Float.MAX_VALUE
         // Not cut off more than needed: cutting costs a little.
-        for (i in 0 until n / 7) for (j in n - 1 downTo n - n / 7) {
+        for (i in 0 until n / 5) for (j in n - 1 downTo n - n / 5) {
             val d = dist(path[i], path[j]) + 0.02f * (i + n - 1 - j) * dist(path[0], path[1])
             if (d < gap) { gap = d; from = i; to = j }
         }
         val out = path.subList(from, to + 1)
-        if (gap > 0.2f * diagonal(out)) return null
+        if (gap > 0.34f * diagonal(out)) return null
         val c = ShapePoint(out.map { it.x }.average().toFloat(), out.map { it.y }.average().toFloat())
         val turned = out.zipWithNext { a, b -> turn(a.x - c.x, a.y - c.y, b.x - c.x, b.y - c.y) }.sum()
-        if (abs(turned) !in 300f..420f) return null
+        if (abs(turned) !in 280f..450f) return null
         // Clockwise as seen on the page.
         return evenly(if (turned > 0) out + out[0] else (out + out[0]).asReversed(), SAMPLES)
     }
@@ -244,7 +399,7 @@ object ShapeGuess {
         }
         var e = fit(degrees)
         if (e.height <= 0f || e.height < 0.12f * e.width) return null
-        if (min(e.width, e.height) > 0.84f * max(e.width, e.height)) {
+        if (min(e.width, e.height) > 0.78f * max(e.width, e.height)) {
             e = fit(0f)
             val d = (e.width + e.height) / 2
             e = e.copy(width = d, height = d)
@@ -259,7 +414,7 @@ object ShapeGuess {
             val out = hypot(x / (e.width / 2), y / (e.height / 2))
             if (out < 0.01f) size else abs(out - 1) / out * hypot(x, y)
         }.average().toFloat()
-        return e.takeIf { error < 0.04f * size }
+        return e.takeIf { error < 0.05f * size }
     }
 
     // ---- Arrows -----------------------------------------------------------------------------------

@@ -309,7 +309,7 @@ internal fun ElementsPanel(
                             query.isNotBlank() -> "Nothing found"
                             shownTab == LibraryIndex.RECENT -> "What you insert or save shows up here."
                             shownTab == LibraryIndex.FAVOURITES -> "Tap the star on an element to keep it here."
-                            else -> "This pack is empty. Import pictures from the ⋮ menu, or select something with the lasso and pick More → Save to library."
+                            else -> "This pack is empty. Import pictures from the ⋮ menu, or select something with the lasso and pick More → Add to library."
                         },
                         style = OiType.Meta.copy(fontSize = 13.sp), color = c.textMuted, textAlign = TextAlign.Center,
                     )
@@ -507,7 +507,7 @@ private fun TagsDialog(item: LibraryItem, onSave: (List<String>) -> Unit, onDism
     }
 }
 
-/** Lasso → More → Save to library: what it looks like, its name, pack and tags. */
+/** Lasso → More → Add to library: what it looks like, its name, pack and tags. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SaveToLibraryDialog(
@@ -555,7 +555,7 @@ internal fun SaveToLibraryDialog(
         }
     }
     OiDialog(onDismiss, gap = 14.dp) {
-        OiDialogTitle("Save to library")
+        OiDialogTitle("Add to library")
         Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(14.dp)).background(c.field).border(1.dp, c.outline, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
             picture?.let { ElementPicture(it, "Preview", Modifier.fillMaxSize().padding(12.dp)) }
         }

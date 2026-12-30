@@ -21,8 +21,19 @@ import kotlin.math.sin
  */
 object ObjectErasing {
 
-    /** The shape's outline as ink strokes (an arrow is two: the line and its head). */
+    /** The shape's outline as ink strokes (an arrow is two: the line and its head), of the moment it was drawn. */
     fun shapeAsInk(e: ShapeElement): List<Stroke> {
+        val lines = samples(e)
+        val brushes = lines.map { it.first }.distinct().associateWith { Brushes.shapeBrush(e.strokeArgb, e.strokeWidth, it) }
+        return lines.mapNotNull { (line, points) ->
+            val batch = MutableStrokeInputBatch()
+            points.forEachIndexed { i, (x, y) -> batch.add(StrokeInput.create(x = x, y = y, elapsedTimeMillis = i.toLong(), toolType = InputToolType.TOUCH)) }
+            runCatching { Stroke(brushes.getValue(line), batch) }.getOrNull()?.also { InkMarks.set(it, e.moment) }
+        }
+    }
+
+    /** The lines of the shape's outline, each with its style and close points along it (every ~2 pt, so the eraser can cut anywhere). */
+    fun samples(e: ShapeElement): List<Pair<LineStyle, List<Pair<Float, Float>>>> {
         val hw = e.width / 2
         val hh = e.height / 2
         val rounded = e.shape == ShapeKind.RECTANGLE && e.cornerRadius > 0f
@@ -48,14 +59,11 @@ object ObjectErasing {
             outlines.isNotEmpty() -> emptyList()
             else -> ShapeOutlines.of(e).flatMap { o -> o.parts.map { part -> part.map { it.x to it.y } to if (o.hidden) LineStyle.DASHED else style } }
         }
-        val brushes = lines.map { it.second }.distinct().associateWith { Brushes.shapeBrush(e.strokeArgb, e.strokeWidth, it) }
         val a = Math.toRadians(e.rotation.toDouble())
         val c = cos(a).toFloat()
         val s = sin(a).toFloat()
-        return lines.mapNotNull { (points, line) ->
-            val batch = MutableStrokeInputBatch()
-            var time = 0L
-            // Dense samples (every ~2 pt), so the eraser can cut anywhere along the outline.
+        return lines.map { (points, line) ->
+            val out = ArrayList<Pair<Float, Float>>()
             for (k in 0 until points.size - 1) {
                 val (x0, y0) = points[k]
                 val (x1, y1) = points[k + 1]
@@ -64,15 +72,10 @@ object ObjectErasing {
                     val t = step.toFloat() / steps
                     val lx = x0 + (x1 - x0) * t
                     val ly = y0 + (y1 - y0) * t
-                    batch.add(StrokeInput.create(
-                        x = e.cx + lx * c - ly * s,
-                        y = e.cy + lx * s + ly * c,
-                        elapsedTimeMillis = time++,
-                        toolType = InputToolType.TOUCH,
-                    ))
+                    out += e.cx + lx * c - ly * s to e.cy + lx * s + ly * c
                 }
             }
-            runCatching { Stroke(brushes.getValue(line), batch) }.getOrNull()
+            line to out
         }
     }
 

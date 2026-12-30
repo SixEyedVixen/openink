@@ -587,6 +587,8 @@ internal class ToolbarState(
     val lassoFilter: TargetFilter, val onLassoFilter: (TargetFilter) -> Unit,
     /** The lasso picks everything it touches. */
     val lassoTouch: Boolean, val onLassoTouch: (Boolean) -> Unit,
+    /** The lasso's next loop takes a picture. */
+    val shotMode: Boolean, val onShotMode: (Boolean) -> Unit,
     /** Two quick taps on a tool ([onToolSettings]) open its settings card; [settingsFor] is the tool until the card is there. */
     val settingsFor: ToolId?, val onSettingsShown: () -> Unit, val onToolSettings: (ToolId, IntRect?) -> Unit,
     /** Where that tool's button is in the window: its card opens right there. */
@@ -606,8 +608,7 @@ internal class ToolbarState(
     /** "Clear current page" / "Clear canvas" on the eraser card (asks first). */
     val clearLabel: String, val onClear: () -> Unit,
     val selectMode: SelectMode, val onSelectMode: (SelectMode) -> Unit,
-    val shapeKind: ShapeKind, val onShapeKind: (ShapeKind) -> Unit,
-    val shapeLineStyle: LineStyle, val onShapeLineStyle: (LineStyle) -> Unit,
+    val shapes: ShapeToolState,
     val textStyle: TextStyleChoice, val onTextStyle: (TextStyleChoice) -> Unit,
     /** Checkbox lines for the text box being typed in (null when none is open). */
     val onTextChecklist: (() -> Unit)? = null, val textChecklist: Boolean = false,
@@ -939,7 +940,11 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
     // For the cards' test sheets: the page on screen looks dark.
     val darkPaper = night || paletteId == PaletteId.INK_DARK
     FloatingBar {
-        val penSettings: (@Composable () -> Unit)? = if (tool != Tool.PEN) null else {
+        // The card with all shapes.
+        var catalog by remember(tool) { mutableStateOf(false) }
+        val endSettings: (@Composable () -> Unit)? = if (tool == Tool.SHAPE) {
+            { tune(shapes.kind.label, Sym.Category) { ShapeInspectorContent(shapes, night, paletteId) { card = false; catalog = true } } }
+        } else if (tool != Tool.PEN) null else {
             {
                 val kind = penType.kind
                 tune(penType.label, Sym.InkPen, pinned = {
@@ -954,7 +959,7 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
                 }
             }
         }
-        BarLine(vertical, end = penSettings) {
+        BarLine(vertical, end = endSettings) {
             when (tool) {
                 Tool.PEN -> {
                     val kind = penType.kind
@@ -1007,6 +1012,7 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
                     ) { onSelectMode(if (it == 0) SelectMode.FREEHAND else SelectMode.RECTANGLE) }
                     BarDivider(vertical)
                     BarSymChoice(Sym.TouchApp, "Select on touch", lassoTouch, { onLassoTouch(!lassoTouch) })
+                    BarSymChoice(Sym.Screenshot, "Screenshot", shotMode, { onShotMode(!shotMode) })
                     BarDivider(vertical)
                     BarPill(if (vertical) null else "Paste", Sym.ContentPaste, "Paste", enabled = canPaste, onClick = onPaste)
                     BarDivider(vertical)
@@ -1028,21 +1034,7 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
                     }
                 }
                 Tool.SHAPE -> {
-                    // The usual four, and the picked one if it came from the card with all shapes.
-                    (QuickShapes + shapeKind).distinct().forEach { k ->
-                        BarChoice(k.label, selected = k == shapeKind, onClick = { onShapeKind(k) }) { tint -> ShapeKindIcon(k, tint) }
-                    }
-                    BarDivider(vertical)
-                    colours()
-                    BarDivider(vertical)
-                    WidthDots(WidthKind.SHAPE, widths.getValue(WidthKind.SHAPE), vertical) { onWidths(WidthKind.SHAPE, it) }
-                    BarDivider(vertical)
-                    tune("Shapes", Sym.Category) {
-                        ShapesCardContent(
-                            shapeKind, onShapeKind, color, night, palette, paletteId, onColor, widths.getValue(WidthKind.SHAPE), { onWidths(WidthKind.SHAPE, it) },
-                            shapeLineStyle, onShapeLineStyle,
-                        )
-                    }
+                    ShapeOptions(shapes, vertical, night, widths.getValue(WidthKind.SHAPE), { onWidths(WidthKind.SHAPE, it) }, catalog) { catalog = it; if (it) card = false }
                 }
                 Tool.TEXT -> {
                     TextOptions(textStyle, onTextStyle, colours = { colours(limit = 3) }, vertical = vertical, onChecklist = onTextChecklist, checklist = textChecklist, onLinkToNote = onTextLink)

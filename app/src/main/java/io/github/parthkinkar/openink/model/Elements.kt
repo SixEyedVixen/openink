@@ -1,6 +1,7 @@
 package io.github.parthkinkar.openink.model
 
 import androidx.ink.strokes.Stroke
+import io.github.parthkinkar.openink.audio.InkMark
 
 /**
  * Objects on a page that aren't pen strokes: pictures, text boxes, shapes, imported PDF pages.
@@ -20,6 +21,20 @@ sealed class Element {
     abstract val width: Float
     abstract val height: Float
     abstract val rotation: Float
+    /** Stays as it is until it's unlocked: the lasso, the eraser and dragging leave it alone. */
+    abstract val locked: Boolean
+
+    fun withLock(on: Boolean): Element = if (on == locked) this else when (this) {
+        is ImageElement -> copy(locked = on)
+        is TextElement -> copy(locked = on)
+        is ShapeElement -> copy(locked = on)
+        is TapeElement -> copy(locked = on)
+        is StickyElement -> copy(locked = on)
+        is TableElement -> copy(locked = on)
+        is PdfPageElement -> copy(locked = on)
+        is TaskMarkElement -> copy(locked = on)
+        is LinkMarkElement -> copy(locked = on)
+    }
 
     /** Same element, new position/size/rotation. */
     abstract fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float): Element
@@ -48,6 +63,7 @@ data class ImageElement(
     val cropRight: Float = 1f,
     val cropBottom: Float = 1f,
     val mirrored: Boolean = false,
+    override val locked: Boolean = false,
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float) =
         copy(cx = cx, cy = cy, width = width, height = height, rotation = rotation, borderWidth = borderWidth * (if (this.width > 0f) width / this.width else 1f))
@@ -79,6 +95,7 @@ data class TextElement(
     val strike: Boolean = false,
     val align: String = "LEFT",
     val backgroundArgb: Int? = null,
+    override val locked: Boolean = false,
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float) =
         copy(cx = cx, cy = cy, width = width, height = height, rotation = rotation, fontSize = fontSize * scaleOf(width))
@@ -105,6 +122,8 @@ enum class ShapeKind(val label: String) {
  * of the box (0 = centre, ±0.5 = edge), for some a few numbers of their own (see ShapeOutlines). Empty
  * = the kind's usual look. They don't depend on the size, so resizing leaves them as they are.
  * [mirrored] = drawn flipped left to right. [cornerRadius] rounds a RECTANGLE, in points.
+ * [byPen] = drawn with the pen, which was held still at the end: the eraser and the lasso count it
+ * as handwriting.
  */
 data class ShapeElement(
     override val id: String,
@@ -119,6 +138,10 @@ data class ShapeElement(
     val points: List<Float> = emptyList(),
     val mirrored: Boolean = false,
     val cornerRadius: Float = 0f,
+    val byPen: Boolean = false,
+    /** When the pen drew it, if that was during an audio recording (like the writing's [InkMark]). */
+    val moment: InkMark? = null,
+    override val locked: Boolean = false,
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float) =
         copy(
@@ -145,6 +168,7 @@ data class TapeElement(
     override val rotation: Float,
     val color: Int,
     val pattern: TapePattern,
+    override val locked: Boolean = false,
 ) : Element() {
     val opaqueColor get() = color or 0xFF000000.toInt()
 
@@ -206,6 +230,7 @@ data class StickyElement(
     val inkBaseWidth: Float = 0f,
     /** Write on the note rather than type in its text box. */
     val writeMode: Boolean = false,
+    override val locked: Boolean = false,
 ) : Element() {
     /** The top-left corner of the box (turned with the note). */
     fun topLeft(): Pair<Float, Float> = turned(-width / 2, -height / 2).let { (x, y) -> cx + x to cy + y }
@@ -303,6 +328,7 @@ data class TableElement(
     val colIds: List<String> = emptyList(),
     /** Joined cells; they never overlap. Older app versions show the cells apart. */
     val merges: List<TableMerge> = emptyList(),
+    override val locked: Boolean = false,
 ) : Element() {
     val rows get() = rowHeights.size
     val cols get() = colWidths.size
@@ -334,6 +360,7 @@ data class PdfPageElement(
     override val rotation: Float,
     val asset: String,
     val pageIndex: Int,
+    override val locked: Boolean = false,
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float) =
         copy(cx = cx, cy = cy, width = width, height = height, rotation = rotation)
@@ -352,6 +379,7 @@ data class TaskMarkElement(
     override val rotation: Float,
     val taskId: String,
     val markSize: Float,
+    override val locked: Boolean = false,
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float) =
         copy(cx = cx, cy = cy, width = width, height = height, rotation = rotation, markSize = markSize * (if (this.width > 0f) width / this.width else 1f))
@@ -385,6 +413,7 @@ data class LinkMarkElement(
     val members: List<String> = emptyList(),
     /** How much of the box at the right isn't what was linked, where that's less than usual (at the page's edge). */
     val room: Float? = null,
+    override val locked: Boolean = false,
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float): LinkMarkElement {
         val s = if (this.width > 0f) width / this.width else 1f

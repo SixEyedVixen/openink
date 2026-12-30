@@ -342,6 +342,9 @@ object ElementPainter {
         if (outline.closed) close()
     }
 
+    /** Shapes whose outline never crosses itself. */
+    private val ONE_LINE = setOf(ShapeKind.RECTANGLE, ShapeKind.ELLIPSE, ShapeKind.LINE)
+
     private fun drawShape(canvas: Canvas, box: RectF, e: ShapeElement) {
         val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -358,6 +361,16 @@ object ElementPainter {
             }
         }
         val fill = e.fillArgb?.let { c -> Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c } }
+        // Several see-through lines would be darker where they cross: they're drawn solid and faded together.
+        val clear = stroke.alpha
+        if (clear < 255 && e.shape !in ONE_LINE) {
+            if (fill != null) for (o in ShapeOutlines.of(e)) if (o.closed) canvas.drawPath(pathOf(o), fill)
+            val room = e.strokeWidth * 5 + 8f
+            val layer = canvas.saveLayerAlpha(box.left - room, box.top - room, box.right + room, box.bottom + room, clear)
+            drawShape(canvas, box, e.copy(strokeArgb = e.strokeArgb or (0xFF shl 24), fillArgb = null))
+            canvas.restoreToCount(layer)
+            return
+        }
         when (e.shape) {
             ShapeKind.RECTANGLE -> {
                 val r = e.cornerRadius.coerceIn(0f, minOf(e.width, e.height) / 2)
@@ -419,7 +432,7 @@ object ElementGeometry {
     }
 
     /**
-     * Applies a move/uniform-scale/rotate [transform] (document → document) and re-expresses the
+     * Applies a move/scale/rotate [transform] (document → document) and re-expresses the
      * result relative to a new region origin. A transform that mirrors (left to right or top to
      * bottom, no scaling) follows the rules in [Flip].
      */
@@ -429,6 +442,7 @@ object ElementGeometry {
         val angle = Math.toDegrees(atan2(v[Matrix.MSKEW_Y], v[Matrix.MSCALE_X]).toDouble()).toFloat()
         val center = floatArrayOf(e.cx + fromX, e.cy + fromY)
         transform.mapPoints(center)
+        Stretch.of(transform)?.let { (sx, sy) -> return Stretch.element(e, sx, sy, center[0] - toX, center[1] - toY) }
         if (SelectionMath.mirrors(transform)) return Flip.element(e, v[Matrix.MSCALE_X] < 0f, center[0] - toX, center[1] - toY)
         return e.placed(center[0] - toX, center[1] - toY, e.width * scale, e.height * scale, e.rotation + angle)
     }

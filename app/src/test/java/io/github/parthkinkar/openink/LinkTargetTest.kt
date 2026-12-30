@@ -114,6 +114,23 @@ class LinkTargetTest {
         assertEquals(10f, LinkRegions.placed(badge, LinkBox(5f, 5f, 6f, 6f)).height, 0.01f)
     }
 
+    @Test fun olderLinksAtTheEdgeOfThePageGetTheirRoom() {
+        val words = LinkBox(10f, 20f, 105f, 60f)
+        // As an older version saved it: up to the edge (112), without how much room that left for the badge.
+        val old = LinkRegions.placed(badge, words, limit = 112f).copy(room = null)
+        assertTrue(LinkRegions.squeezed(old, 112f))
+        assertEquals("what's linked, not what's near", 7f, LinkRegions.measured(old, 112f, listOf("x" to words, "z" to LinkBox(20f, 30f, 111f, 40f))).room!!, 0.01f)
+        assertEquals("ink with the link's name", 4f, LinkRegions.measured(old, 112f, listOf("b" to LinkBox(20f, 30f, 108f, 40f))).room!!, 0.01f)
+        assertEquals("else what is in its box", 2f, LinkRegions.measured(old, 112f, listOf(null to LinkBox(20f, 30f, 110f, 40f), null to LinkBox(20f, 300f, 111f, 310f))).room!!, 0.01f)
+        assertEquals("over the edge", 0f, LinkRegions.measured(old, 112f, listOf("x" to LinkBox(10f, 20f, 130f, 60f))).room!!, 0.01f)
+        assertSame("nothing known", old, LinkRegions.measured(old, 112f, emptyList()))
+        // Links with room, or with it saved, stay as they are.
+        val free = LinkRegions.placed(badge, words).copy(room = null)
+        assertSame(free, LinkRegions.measured(free, 595f, listOf("x" to words)))
+        val saved = LinkRegions.placed(badge, words, limit = 112f)
+        assertSame(saved, LinkRegions.measured(saved, 112f, listOf("x" to words)))
+    }
+
     @Test fun aLinkFollowsWhatIsLeftOfItAndGoesWithTheLast() {
         val a = LinkBox(0f, 0f, 20f, 20f)
         val b = LinkBox(100f, 100f, 140f, 120f)

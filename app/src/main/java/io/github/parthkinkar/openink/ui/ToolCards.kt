@@ -37,6 +37,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -354,6 +355,31 @@ internal fun CardColours(
     }
 }
 
+/**
+ * A colour in a card with how opaque it is: the palette's swatches, the full picker behind the wheel,
+ * and a bar for the opacity. [none] also offers no colour at all. [onPick] is called while sliding too.
+ */
+@Composable
+internal fun CardColourBlock(label: String, current: Color?, palette: PaletteId, night: Boolean = false, none: Boolean = false, onPick: (Color?) -> Unit) {
+    var wheel by remember { mutableStateOf(false) }
+    CardLabel(label)
+    CardColours(
+        LocalPalettes.current.colors(palette), current?.copy(alpha = 1f), night,
+        onPick = { onPick(Color(ColorValues.fadedLike(it.toArgb(), current?.toArgb()))) }, onWheel = { wheel = true }, edit = palette,
+        leading = if (none) { { NoColourDot(selected = current == null, size = 28.dp) { onPick(null) } } } else null,
+    )
+    if (current != null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val percent = ColorValues.percent(current.toArgb())
+        Text("Opacity", style = SmallStyle, color = Oi.colors.textMuted)
+        OpacityBar(percent, current.inkAt(night), Modifier.weight(1f).height(26.dp)) { onPick(Color(ColorValues.faded(current.toArgb(), it))) }
+        ValuePill("$percent%")
+    }
+    if (wheel) ColorPickerDialog(
+        (current ?: LocalPalettes.current.colors(palette).first()).inkAt(night), onPick = { onPick(it.pickedAt(night)) }, onDismiss = { wheel = false },
+        title = label, opacity = true,
+    )
+}
+
 /** The dark rounded box at the top of a card that shows what the tool will make. */
 @Composable
 internal fun PreviewWell(height: Dp = 108.dp, content: @Composable BoxScope.() -> Unit) {
@@ -451,7 +477,7 @@ internal fun PenCardContent(
     )
     CardHint("Evens out small shakes. The ink trails a little behind the pen.")
     SwitchRow("Scribble to erase", "Scratch back and forth over ink to erase", on = scribble, onChange = onScribble)
-    SwitchRow("Hold to draw shapes", "Keep the pen still at the end of a line, circle, box, triangle or arrow", on = hold, onChange = onHold)
+    SwitchRow("Hold to draw shapes", "Keep the pen still at the end of a line, circle, box, triangle, hexagon or arrow", on = hold, onChange = onHold)
     CardLabel("Colour")
     CardColours(palette, color, night, onPick = onColor, onWheel = { wheel = true }, edit = paletteId)
     if (wheel) ColorPickerDialog(initial = color.inkAt(night), onPick = { onColor(it.pickedAt(night)) }, onDismiss = { wheel = false })
@@ -595,7 +621,7 @@ internal fun LassoCardContent(
 
 /** Solid, dashed, long dashes or dots, as four tiles with a sample each. */
 @Composable
-private fun LineStyleTiles(label: String, style: LineStyle, onStyle: (LineStyle) -> Unit) {
+internal fun LineStyleTiles(label: String, style: LineStyle, onStyle: (LineStyle) -> Unit) {
     CardLabel(label)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         LineStyle.entries.forEach { s ->
@@ -674,69 +700,8 @@ private val WideIcons = setOf(
     ShapeKind.BLOCK_ARROW, ShapeKind.CURVE, ShapeKind.POLYLINE,
 )
 
-/** The shape kinds in the toolbar itself. */
+/** The shape kinds on the bar until the user changes them. */
 internal val QuickShapes = listOf(ShapeKind.LINE, ShapeKind.ARROW, ShapeKind.RECTANGLE, ShapeKind.ELLIPSE)
-
-/** All shape kinds as the card shows them: flat ones, lines, solids, graphs, bubbles. */
-private val AllShapes = listOf(
-    ShapeKind.ELLIPSE, ShapeKind.TRIANGLE, ShapeKind.RECTANGLE, ShapeKind.DIAMOND, ShapeKind.PARALLELOGRAM, ShapeKind.TRAPEZOID,
-    ShapeKind.LINE, ShapeKind.ARROW, ShapeKind.BLOCK_ARROW, ShapeKind.CURVE, ShapeKind.POLYLINE, ShapeKind.POLYGON,
-    ShapeKind.HEXAGON, ShapeKind.PIE, ShapeKind.STAR, ShapeKind.SPHERE, ShapeKind.CONE, ShapeKind.CYLINDER,
-    ShapeKind.CUBOID, ShapeKind.PYRAMID, ShapeKind.PRISM, ShapeKind.HEMISPHERES, ShapeKind.SINE, ShapeKind.COSINE,
-    ShapeKind.AXES_2D, ShapeKind.AXES, ShapeKind.PARABOLA, ShapeKind.CUBIC, ShapeKind.BRACE, ShapeKind.ARC, ShapeKind.HEART,
-    ShapeKind.SPEECH_BOX, ShapeKind.SPEECH_BUBBLE, ShapeKind.THOUGHT,
-)
-
-@Composable
-internal fun ShapesCardContent(
-    kind: ShapeKind, onKind: (ShapeKind) -> Unit,
-    color: Color, night: Boolean, palette: List<Color>, paletteId: PaletteId, onColor: (Color) -> Unit,
-    presets: WidthPresets, onWidths: (WidthPresets) -> Unit,
-    lineStyle: LineStyle, onLineStyle: (LineStyle) -> Unit,
-) {
-    var wheel by remember { mutableStateOf(false) }
-    val shown = color.inkAt(night).visibleOn(Oi.colors.bg, Oi.colors.text)
-    PreviewWell {
-        Canvas(Modifier.size(104.dp, 64.dp)) {
-            val w = (presets.current * 1.4f).coerceIn(1.5f, 10f).dp.toPx()
-            val dashes = lineStyle.dashes(w)
-            val s = Stroke(w, cap = StrokeCap.Round, pathEffect = dashes)
-            when (kind) {
-                ShapeKind.LINE -> drawLine(shown, Offset(w, size.height - w), Offset(size.width - w, w), w, cap = StrokeCap.Round, pathEffect = dashes)
-                ShapeKind.ARROW -> {
-                    val y = size.height / 2
-                    drawLine(shown, Offset(w, y), Offset(size.width - w, y), w, cap = StrokeCap.Round, pathEffect = dashes)
-                    drawLine(shown, Offset(size.width - w, y), Offset(size.width - 22.dp.toPx(), y - 14.dp.toPx()), w, cap = StrokeCap.Round)
-                    drawLine(shown, Offset(size.width - w, y), Offset(size.width - 22.dp.toPx(), y + 14.dp.toPx()), w, cap = StrokeCap.Round)
-                }
-                ShapeKind.RECTANGLE -> drawRoundRect(shown, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(6.dp.toPx()), style = s)
-                ShapeKind.ELLIPSE -> drawOval(shown, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), style = s)
-                else -> drawShapeKind(kind, shown, (size.width - w) / 2 * (if (kind in WideIcons) 1f else 0.7f), (size.height - w) / 2, w, dashes)
-            }
-        }
-    }
-    CardLabel(kind.label)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        AllShapes.chunked(6).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { k ->
-                    CardTile(k == kind, Modifier.weight(1f).hoverName(k.label).semantics { contentDescription = k.label }, height = 44.dp, radius = 12.dp, onClick = { onKind(k) }) {
-                        ShapeKindIcon(k, if (k == kind) Oi.colors.onPrimarySoft else Oi.colors.text, 24.dp)
-                    }
-                }
-                repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-    }
-    if (kind in ShapeOutlines.POINT_KINDS) {
-        CardHint("Drag to draw the first line, then tap where each next point goes. Tap the last point again to finish.")
-    }
-    WidthBlock("Stroke width", WidthKind.SHAPE, presets, showPresets = false, onChange = onWidths)
-    LineStyleTiles("Line type", lineStyle, onLineStyle)
-    CardLabel("Colour")
-    CardColours(palette, color, night, onPick = onColor, onWheel = { wheel = true }, edit = paletteId)
-    if (wheel) ColorPickerDialog(initial = color.inkAt(night), onPick = { onColor(it.pickedAt(night)) }, onDismiss = { wheel = false })
-}
 
 // ---- Text box -----------------------------------------------------------------------------------
 

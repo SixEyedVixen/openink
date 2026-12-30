@@ -5,7 +5,9 @@ import android.graphics.Paint
 import android.graphics.RectF
 import androidx.ink.strokes.Stroke
 import io.github.parthkinkar.openink.model.Element
+import io.github.parthkinkar.openink.model.LinkBox
 import io.github.parthkinkar.openink.model.LinkMarkElement
+import io.github.parthkinkar.openink.model.TextElement
 import java.util.WeakHashMap
 import kotlin.math.cos
 import kotlin.math.sin
@@ -23,6 +25,22 @@ object LinkMarks {
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0x8C3B5BDB.toInt(); strokeWidth = 0.6f }
     /** How far the highlight is from what was linked, points. */
     private const val PAD = 1.5f
+
+    /** The objects of a page as read from its file, with the room links at its right edge really have ([LinkRegions.measured]). */
+    fun measured(elements: List<Element>, strokes: List<Stroke>, pageWidth: Float): List<Element> {
+        val limit = pageWidth - 2f
+        if (elements.none { it is LinkMarkElement && LinkRegions.squeezed(it, limit) }) return elements
+        val r = RectF()
+        val boxes = ArrayList<Pair<String?, LinkBox>>()
+        for (s in strokes) if (SelectionMath.bounds(s, 0f, 0f, r)) boxes += InkMarks.linkOf(s) to LinkBox(r.left, r.top, r.right, r.bottom)
+        for (e in elements) if (e !is LinkMarkElement) {
+            ElementGeometry.bounds(e, 0f, 0f, r)
+            // A text box: up to its words, not its edge.
+            if (e is TextElement && e.rotation == 0f) r.right = e.cx - e.width / 2 + TextMeasure.textRight(e)
+            boxes += e.id to LinkBox(r.left, r.top, r.right, r.bottom)
+        }
+        return elements.map { if (it is LinkMarkElement) LinkRegions.measured(it, limit, boxes) else it }
+    }
 
     /** The badge's radius: much less than [LinkMarkElement.markSize], which is the room it's given. */
     fun radius(e: LinkMarkElement) = e.markSize * (if (e.isAround) 0.22f else 0.32f)

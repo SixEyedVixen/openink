@@ -4,6 +4,7 @@ import io.github.parthkinkar.openink.model.Element
 import io.github.parthkinkar.openink.model.ImageElement
 import io.github.parthkinkar.openink.model.LinkMarkElement
 import io.github.parthkinkar.openink.model.PdfPageElement
+import io.github.parthkinkar.openink.model.ShapeElement
 import io.github.parthkinkar.openink.model.StickyElement
 import io.github.parthkinkar.openink.model.TaskMarkElement
 import org.json.JSONArray
@@ -216,6 +217,7 @@ object LibraryClean {
         return kept.map { e ->
             when (e) {
                 is StickyElement -> if (e.link == null) e else e.copy(link = null)
+                is ShapeElement -> if (e.moment == null) e else e.copy(moment = null)
                 is LinkMarkElement -> e.copy(targetNotebookId = "", targetPageId = null, targetY = null, targetX = null, targetZoom = null, members = e.members.filter { it in ids })
                 else -> e
             }

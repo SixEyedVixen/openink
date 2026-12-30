@@ -5,6 +5,7 @@ import io.github.parthkinkar.openink.model.LinkMarkElement
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
+import kotlin.math.abs
 
 /**
  * A link belongs to the things it was made from. Objects are named in the badge
@@ -32,6 +33,25 @@ object LinkRegions {
         val b = box(area, mark.markSize, limit)
         val room = (b.right - area.right).coerceAtLeast(0f).takeIf { it < mark.markSize * Flip.LINK_ROOM - 0.01f }
         return mark.copy(cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2, width = b.right - b.left, height = b.bottom - b.top, rotation = 0f, room = room)
+    }
+
+    /** Whether [mark] is from a version that didn't save its room, and the page's edge ([limit]) left it less than usual. */
+    fun squeezed(mark: LinkMarkElement, limit: Float): Boolean =
+        mark.room == null && mark.rotation == 0f && mark.width > mark.markSize * 1.01f && abs(mark.cx + mark.width / 2 - limit) < 0.5f
+
+    /**
+     * Such a badge with the room it really has. [boxes]: what's on the page, by the id of its link
+     * (ink) or its own (objects); if none of it names this link, it's what lies in the badge's box.
+     */
+    fun measured(mark: LinkMarkElement, limit: Float, boxes: List<Pair<String?, LinkBox>>): LinkMarkElement {
+        if (!squeezed(mark, limit)) return mark
+        val across = mark.cx - mark.width / 2..mark.cx + mark.width / 2
+        val down = mark.cy - mark.height / 2..mark.cy + mark.height / 2
+        val own = boxes.filter { (id, _) -> id == mark.id || id in mark.members }
+            .ifEmpty { boxes.filter { (_, b) -> (b.left + b.right) / 2 in across && (b.top + b.bottom) / 2 in down } }
+        val end = own.maxOfOrNull { it.second.right } ?: return mark
+        val room = (mark.cx + mark.width / 2 - end).coerceAtLeast(0f)
+        return if (room < mark.markSize * Flip.LINK_ROOM - 0.01f) mark.copy(room = room) else mark
     }
 
     /** [mark] without the objects in [taken] (they got a link of their own). */
