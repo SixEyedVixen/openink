@@ -54,7 +54,7 @@ is about 47 MB; AI models are separate, optional downloads.
   writing with the pen to remove it), pen colours that adapt to dark paper, a colour wheel for any colour, and colour palettes you
   can edit (the pencil beside the colours: remove, add or replace them). You choose what the eraser removes, such as
   only the highlighter; tables, pictures and sticky notes are safe until you switch them on.
-  Each tool's settings sit in a fold-away bar, so the toolbar stays short
+  Each tool's settings sit in a fold-away bar, so the toolbar stays short; two quick taps on a tool open all of them
 - **Four pens**: ballpoint, fountain (pressure and speed shape the line), calligraphy (a flat nib whose
   angle you set) and brush (from hair-thin to very thick). Each keeps its own colour, widths and pressure sensitivity, and
   the settings of the pens, highlighter and laser have a sheet to try them on while you change them. Save up

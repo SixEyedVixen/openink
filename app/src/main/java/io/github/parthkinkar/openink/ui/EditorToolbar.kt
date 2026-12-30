@@ -681,7 +681,7 @@ internal fun Toolbar(
                     ToolId.CLIPBOARD -> {
                         var open by remember { mutableStateOf(false) }
                         Box {
-                            ToolButton(id.label, selected = open, onClick = { taps.isSecond(id); open = !open }) { outline -> ToolGlyph(id, outline) }
+                            ToolButton(id.label, selected = open, onClick = { open = taps.isSecond(id) || !open }) { outline -> ToolGlyph(id, outline) }
                             if (open) {
                                 // The second of two quick taps on the button lands beside the card: that doesn't close it.
                                 ToolSettingsPopup("Clipboard", Sym.ContentPaste, vertical, onDismiss = { if (!taps.isSecond(id)) open = false }) {
@@ -697,7 +697,7 @@ internal fun Toolbar(
                     ToolId.IMAGE -> {
                         var open by remember { mutableStateOf(false) }
                         Box {
-                            ToolButton(id.label, selected = open, onClick = { taps.isSecond(id); open = !open }) { outline -> ToolGlyph(id, outline) }
+                            ToolButton(id.label, selected = open, onClick = { open = taps.isSecond(id) || !open }) { outline -> ToolGlyph(id, outline) }
                             if (open) {
                                 ToolSettingsPopup("Insert image", Sym.AddPhotoAlternate, vertical, onDismiss = { if (!taps.isSecond(id)) open = false }) {
                                     ImageCardContent(
