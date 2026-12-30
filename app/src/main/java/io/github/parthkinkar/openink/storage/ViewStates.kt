@@ -4,7 +4,8 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Where each notebook was left: scroll position, zoom and "Lock zoom". Kept on this tablet only
+ * Where each notebook was left: scroll position, zoom, "Lock zoom" and whether the slim Pages bar
+ * was open. Kept on this tablet only
  * (`files/view_states.json`, outside the library folder, so Drive sync never sees it): another
  * screen size would want a different position anyway.
  *
@@ -23,6 +24,8 @@ class ViewStates(private val file: File) {
         val y: Float,
         val zoom: Float,
         val zoomLocked: Boolean = false,
+        /** The Pages bar preference, not transient visibility when the current pane is too narrow. */
+        val pagesRailOpen: Boolean = false,
     )
 
     private var cache: MutableMap<String, ViewState>? = null
@@ -58,6 +61,7 @@ class ViewStates(private val file: File) {
                     y = o.optDouble("y", 0.0).toFloat(),
                     zoom = o.optDouble("zoom", 1.0).toFloat(),
                     zoomLocked = o.optBoolean("zoomLocked", false),
+                    pagesRailOpen = o.optBoolean("pagesRailOpen", false),
                 )
             }
         }
@@ -73,6 +77,7 @@ class ViewStates(private val file: File) {
                 put("y", s.y.toDouble())
                 put("zoom", s.zoom.toDouble())
                 if (s.zoomLocked) put("zoomLocked", true)
+                if (s.pagesRailOpen) put("pagesRailOpen", true)
             })
         }
         runCatching { writeAtomically(file) { it.write(json.toString().toByteArray()) } }

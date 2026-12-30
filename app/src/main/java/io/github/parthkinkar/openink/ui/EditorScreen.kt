@@ -76,6 +76,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -84,6 +85,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clipToBounds
@@ -115,6 +117,7 @@ import io.github.parthkinkar.openink.canvas.SelectMode
 import io.github.parthkinkar.openink.canvas.Tool
 import io.github.parthkinkar.openink.model.ImageElement
 import io.github.parthkinkar.openink.model.NotebookKind
+import io.github.parthkinkar.openink.model.Page
 import io.github.parthkinkar.openink.model.newId
 import io.github.parthkinkar.openink.settings.AppSettings
 import io.github.parthkinkar.openink.settings.TapAction
@@ -582,6 +585,38 @@ fun EditorScreen(
     /** The page being saved as a template of the user's own. */
     var templatePageId by remember { mutableStateOf<String?>(null) }
     var showPageManager by remember { mutableStateOf(false) }
+    // The rail belongs to this notebook/pane. Remember the user's choice even when a
+    // temporarily narrow pane cannot fit it; do not persist an automatic hide.
+    var pagesRailOpen by remember(notebookId) { mutableStateOf(false) }
+    var railPreferenceLoaded by remember(notebookId) { mutableStateOf(false) }
+    var railPages by remember(notebookId) { mutableStateOf<List<Page>>(emptyList()) }
+    var railThumbnailVersions by remember(notebookId) { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    // Main-thread counters only. The rail owns bitmap jobs; the editor tracks only
+    // stable page identities and completed edits, not ink or preview bitmaps.
+    val railTracking = remember(notebookId) { booleanArrayOf(false) }
+    val railVersion = remember(notebookId) { longArrayOf(0L) }
+    val railDrafts = remember(notebookId) { mutableSetOf<String>() }
+    fun refreshRailPages(canvas: PagedCanvasView) {
+        if (!railTracking[0]) return
+        val next = canvas.pageList()
+        val before = railPages.associateBy { it.id }
+        val versions = railThumbnailVersions.toMutableMap()
+        versions.keys.retainAll(next.mapTo(HashSet()) { it.id })
+        val drafts = next.mapNotNullTo(HashSet()) { page -> page.id.takeIf(canvas::isDraft) }
+        for (page in next) {
+            val old = before[page.id]
+            // Bookmarks and reorder just change the card. Only changed backgrounds,
+            // page appearance, fresh pages and draft promotion need a new image.
+            if (old == null || old.style != page.style || old.pdf != page.pdf
+                || (page.id in railDrafts) != (page.id in drafts)) {
+                versions[page.id] = ++railVersion[0]
+            }
+        }
+        railDrafts.clear()
+        railDrafts += drafts
+        railPages = next
+        railThumbnailVersions = versions.toMap()
+    }
     // Cropping a picture: the canvas shows the crop frame, the editor its buttons.
     var cropping by remember { mutableStateOf(false) }
     var zoomLocked by remember(notebookId) { mutableStateOf(kept?.zoomLocked ?: false) }
@@ -604,8 +639,20 @@ fun EditorScreen(
         view.apply {
             // Undo/redo can change the paper (template), so the pen palette re-checks it too.
             onHistoryChanged = { u, r -> canUndo = u; canRedo = r; viewportTick++ }
-            onRegionModified = { session.regionModified(it); marksTick++ }
-            onStructureChanged = { session.structureChanged(); marksTick++; if (!pane.second) split.pagesChanged() }
+            onRegionModified = { id ->
+                session.regionModified(id)
+                marksTick++
+                // A committed edit invalidates just its page. No scanning snapshots
+                // or rendering on the ink path, and no work while the rail is hidden.
+                if (railTracking[0] && this is PagedCanvasView) {
+                    railThumbnailVersions = railThumbnailVersions + (id to ++railVersion[0])
+                }
+            }
+            onStructureChanged = {
+                session.structureChanged(); marksTick++
+                if (this is PagedCanvasView) refreshRailPages(this)
+                if (!pane.second) split.pagesChanged()
+            }
             onViewportChanged = { viewportTick++; if (!pane.second) split.follow() }
             onTouched = { stylus -> split.touched(pane.second, stylus) }
             onSelectionChanged = { selectionTick++ }
@@ -615,6 +662,7 @@ fun EditorScreen(
             // Pictures decode in the background; redraw when each one is ready.
             if (kept == null) assets = AssetCache(app.notebookStore.assetsDir(notebookId)) { refresh() }
             if (this is PagedCanvasView) {
+                onTransientPageListChanged = { refreshRailPages(this) }
                 assetsDir = app.notebookStore.assetsDir(notebookId)
                 val pageReady: () -> Unit = {
                     refresh()
@@ -629,7 +677,12 @@ fun EditorScreen(
     DisposableEffect(surface) {
         pane.host.addView(surface, android.widget.FrameLayout.LayoutParams(area.rect.width, area.rect.height).apply { leftMargin = area.rect.left; topMargin = area.rect.top })
         if (kept != null) surface.notifyHistory()
-        onDispose { pane.host.removeView(surface); split.closed(pane.second, surface) }
+        onDispose {
+            railTracking[0] = false
+            (surface as? PagedCanvasView)?.onTransientPageListChanged = {}
+            pane.host.removeView(surface)
+            split.closed(pane.second, surface)
+        }
     }
     LaunchedEffect(surface, area.rect) {
         surface.layoutParams = (surface.layoutParams as android.widget.FrameLayout.LayoutParams).apply {
@@ -982,23 +1035,29 @@ fun EditorScreen(
     val viewOnlyNow by rememberUpdatedState(viewOnly)
     LaunchedEffect(notebookId) {
         if (meta != null) app.settings.noteOpened(notebookId)
-        val saved = if (kept != null) null else withContext(DiskDispatcher) { app.viewStates.get(notebookId) }
-        if (kept == null) session.load()
-        if (saved != null) {
-            zoomLocked = saved.zoomLocked
-            // Reopen where the notebook was left, unless a search result says where to go.
-            if (searchJump == null && taskJump == null && noteJump?.pageId == null && noteJump?.pageIndex == null && noteJump?.spot == null) surface.restoreView(saved)
+        // A retained tab already owns its live view and zoom; only reload the
+        // tablet-local rail preference, not the retained canvas state.
+        val saved = withContext(DiskDispatcher) { app.viewStates.get(notebookId) }
+        if (kept == null) {
+            session.load()
+            if (saved != null) {
+                zoomLocked = saved.zoomLocked
+                // Reopen where the notebook was left, unless a search result says where to go.
+                if (searchJump == null && taskJump == null && noteJump?.pageId == null && noteJump?.pageIndex == null && noteJump?.spot == null) surface.restoreView(saved)
+            }
         }
+        pagesRailOpen = surface is PagedCanvasView && saved?.pagesRailOpen == true
+        railPreferenceLoaded = true
         loaded = true
         split.loaded(pane.second, OpenPane(notebookId, surface, session::flush, { !viewOnlyNow }, { notesHidden }, { hideNotesNow(it) }))
         noteJump?.let { j -> if (j.pageId != null || j.pageIndex != null || j.spot != null) surface.post { showPlace(surface, j.pageId, j.pageIndex, j.spot) } }
         taskJump?.regionKey?.let { key -> surface.post { surface.showTaskPlace(key, taskJump.markId) } }
     }
 
-    /** Remembers the position, zoom and zoom lock (this tablet only), for reopening the notebook. */
+    /** Remembers position, zoom, zoom lock and Pages rail (this tablet only). */
     fun saveView() {
-        if (!loaded || app.library.state.value.notebook(notebookId) == null) return // still the opening view, not where the user left it (or empty side notes)
-        val view = surface.currentView(zoomLocked) ?: return
+        if (!loaded || !railPreferenceLoaded || app.library.state.value.notebook(notebookId) == null) return // still the opening view, not where the user left it (or empty side notes)
+        val view = surface.currentView(zoomLocked)?.copy(pagesRailOpen = pagesRailOpen) ?: return
         app.appScope.launch(DiskDispatcher) { app.viewStates.put(notebookId, view) }
     }
     val saveViewNow by rememberUpdatedState(::saveView)
@@ -1415,7 +1474,7 @@ fun EditorScreen(
 
     // Where the floating bars are, so pages are laid out next to them, not under them.
     val position = settings.toolbarPosition
-    val chrome = when {
+    val stockChrome = when {
         viewOnly -> ChromeDp(top = BarSpan)
         position == ToolbarPosition.TOP -> ChromeDp(top = BarSpan)
         position == ToolbarPosition.BOTTOM -> ChromeDp(top = BarSpan, bottom = BarSpan)
@@ -1425,8 +1484,76 @@ fun EditorScreen(
         // Only the bars along the screen edges this pane touches.
         ChromeDp(c.left.takeIf { area.atLeft } ?: 0.dp, c.top.takeIf { area.atTop } ?: 0.dp, c.right.takeIf { area.atRight } ?: 0.dp, c.bottom.takeIf { area.atBottom } ?: 0.dp)
     }
+    // The rail is pane-local; global toolbars can reach over either pane. Reserve
+    // both possible bar lanes while the rail is open (including transient hover
+    // options), rather than shifting the paper every time an options popup appears.
+    val editableBarsMayReachPane = !active || !viewOnly
+    val twoBars = BarSpan * 2
+    val railBarChrome = ChromeDp(
+        left = if (area.atLeft && editableBarsMayReachPane && position == ToolbarPosition.LEFT) twoBars else 0.dp,
+        top = if (area.atTop) BarSpan + (if (editableBarsMayReachPane && position == ToolbarPosition.TOP) BarSpan else 0.dp) else 0.dp,
+        right = if (area.atRight && editableBarsMayReachPane && position == ToolbarPosition.RIGHT) twoBars else 0.dp,
+        bottom = if (area.atBottom && editableBarsMayReachPane && position == ToolbarPosition.BOTTOM) twoBars else 0.dp,
+    )
+    val paneWidth = with(density) { area.rect.width.toDp() }
+    val paneHeight = with(density) { area.rect.height.toDp() }
+    val railGap = 6.dp
+    val railLeft = railBarChrome.left + railGap
+    // Native fast-scroll handle is 44 dp wide. Keep it in the remaining document
+    // lane (on either configured side); its flyout extends inward, never over rail.
+    val fastLane = if (settings.fastScroll) 52.dp else 0.dp
+    val availableForRailAndPaper = paneWidth - railLeft - railGap - railBarChrome.right - fastLane
+    // The canvas itself keeps two 20-dp desk margins. Leave positive, useful
+    // document space in both normal and narrow split panes before making a rail.
+    val railWidth = when {
+        availableForRailAndPaper >= 84.dp + 112.dp -> 84.dp
+        availableForRailAndPaper >= 64.dp + 112.dp -> 64.dp
+        else -> 0.dp
+    }
+    // The existing viewport chip may be top-right (bottom toolbar) or along the
+    // bottom. Back-link and split pills also occupy that bottom lane. Keep the rail
+    // out of it without moving those stock controls or changing their actions.
+    val railTop = maxOf(railBarChrome.top + railGap,
+        if (!viewOnly && position == ToolbarPosition.BOTTOM) BarSpan + 50.dp else 0.dp)
+    val railPlayerShown = if (pagesRailOpen) app.recordings.player.collectAsState().value?.notebookId == notebookId else false
+    val railBottom = railBarChrome.bottom + when {
+        railPlayerShown -> 150.dp
+        NoteJump.back(notebookId) != null -> 104.dp
+        else -> 60.dp
+    }
+    val railHeight = (paneHeight - railTop - railBottom).coerceAtLeast(0.dp)
+    val railFits = railWidth > 0.dp && railHeight >= 100.dp
+    val railInPane = loaded && railPreferenceLoaded && pagesRailOpen && surface is PagedCanvasView && railFits
+    // A full manager overlays this pane. Leave its underlying rail preference and
+    // viewport untouched; stop producing rail thumbnails until it closes again.
+    val railDrawn = railInPane && !showPageManager
+    val railEnd = railLeft + railWidth + railGap
+    val chrome = if (railInPane) ChromeDp(
+        left = railEnd + if (settings.fastScrollOnLeft) fastLane else 0.dp,
+        top = railBarChrome.top,
+        right = railBarChrome.right + if (settings.fastScrollOnLeft) 0.dp else fastLane,
+        bottom = railBarChrome.bottom,
+    ) else stockChrome
     LaunchedEffect(surface, chrome) {
         with(density) { surface.setChromeInsets(chrome.left.toPx(), chrome.top.toPx(), chrome.right.toPx(), chrome.bottom.toPx()) }
+    }
+    LaunchedEffect(surface, railDrawn) {
+        railTracking[0] = railDrawn
+        if (railDrawn) (surface as? PagedCanvasView)?.let(::refreshRailPages)
+        else {
+            railPages = emptyList()
+            railThumbnailVersions = emptyMap()
+            railDrafts.clear()
+        }
+    }
+    fun setPagesRail(open: Boolean) {
+        if (surface !is PagedCanvasView || !loaded || !railPreferenceLoaded || open == pagesRailOpen || !surface.canChangeRailLayout()) return
+        commitTyping()
+        pagesRailOpen = open
+        // The preference changes only on the user's explicit action. View state
+        // is saved using the same existing tablet-local serial disk dispatcher.
+        saveView()
+        if (open && !railFits) Toast.makeText(context, "Widen this pane to show the Pages bar.", Toast.LENGTH_SHORT).show()
     }
     // Around the pages: the same colour as the library's background.
     val deskColor = MaterialTheme.colorScheme.surfaceContainerLow.toArgb()
@@ -1795,7 +1922,14 @@ fun EditorScreen(
             onBack = onClose,
             viewOnly = viewOnly,
             stylusOnly = stylusOnly, onStylusOnly = { ToolMemory.penSeen = true; stylusOnly = it },
-            onPages = if (surface is PagedCanvasView) ({ showPageManager = true }) else null,
+            onPages = if (surface is PagedCanvasView) ({
+                // The original manager remains reachable on a physically tiny pane
+                // without changing the remembered rail preference.
+                if (loaded && railPreferenceLoaded && !railFits && surface.canChangeRailLayout()) {
+                    commitTyping()
+                    showPageManager = true
+                } else setPagesRail(!pagesRailOpen)
+            }) else null,
             onSettings = onOpenSettings,
             onSearch = {
                 commitTyping()
@@ -1834,10 +1968,11 @@ fun EditorScreen(
                 val stickies = if (spot == Spot.FOLD) surface.stickyCounts() else 0 to 0
                 when {
                     viewOnly && edits -> { say("Turn off View only first"); Spotlight.light(Spot.VIEW_ONLY) }
-                    (spot == Spot.PAGES || spot == Spot.SAVE_TEMPLATE) && surface !is PagedCanvasView -> say("Only in notebooks with pages")
+                    (spot == Spot.PAGES || spot == Spot.SLIM_PAGES || spot == Spot.SAVE_TEMPLATE) && surface !is PagedCanvasView -> say("Only in notebooks with pages")
                     spot == Spot.HIDE_NOTES && !hasPdf && split.pdfSide?.hideNotes == null -> say("Only in notebooks with a PDF")
                     spot == Spot.FOLD && stickies.first + stickies.second == 0 -> say("There are no sticky notes here yet")
                     spot == Spot.PAGES -> showPageManager = true
+                    spot == Spot.SLIM_PAGES -> setPagesRail(true)
                     spot == Spot.TEMPLATE -> showTemplateEditor = true
                     spot == Spot.EXPORT -> showExport = true
                     spot == Spot.MARKS -> { marksPanel = true; tasksPanel = false; relatedPanel = false; aiPanel = null }
@@ -1855,8 +1990,8 @@ fun EditorScreen(
     }
     // Asked for in the library or Settings.
     val askedFeature = FeatureJump.inNotebook
-    LaunchedEffect(askedFeature, loaded, active) {
-        if (askedFeature != null && loaded && active) {
+    LaunchedEffect(askedFeature, loaded, active, railPreferenceLoaded) {
+        if (askedFeature != null && loaded && active && railPreferenceLoaded) {
             delay(350)
             FeatureJump.inNotebook = null
             showFeature(askedFeature)
@@ -1875,6 +2010,36 @@ fun EditorScreen(
       ) {
         if (!loaded) {
             CircularProgressIndicator(Modifier.align(Alignment.Center))
+        }
+
+        // The slim bar uses its own clipped, pane-local rectangle over the canvas.
+        // setChromeInsets reserves exactly this space, keeping document and all
+        // existing coordinate-based overlays in the same native pane coordinate space.
+        if (railDrawn && surface is PagedCanvasView) {
+            val currentId = remember(surface, viewportTick, railPages) { surface.currentPageId() }
+            SlimPagesRail(
+                canvas = surface,
+                pages = railPages,
+                currentPageId = currentId,
+                thumbnailVersions = railThumbnailVersions,
+                onGoToPage = { id ->
+                    // Keep the native cross-pane palm protection: only a deliberate
+                    // accepted tap can navigate; browsing the rail never changes page.
+                    split.touched(pane.second, stylus = false)
+                    if (pane.active) {
+                        commitTyping()
+                        surface.goToPagePreservingZoom(id)
+                    }
+                },
+                onOpenFullPages = {
+                    split.touched(pane.second, stylus = false)
+                    if (pane.active) { commitTyping(); showPageManager = true }
+                },
+                modifier = Modifier.align(AbsoluteAlignment.TopLeft)
+                    .absoluteOffset { IntOffset(railLeft.roundToPx(), railTop.roundToPx()) }
+                    .height(railHeight).clipToBounds(),
+                railWidth = railWidth,
+            )
         }
 
         // Actions for the selection, floating next to it.
@@ -2153,7 +2318,23 @@ fun EditorScreen(
             FastScrollHandle(
                 paged, scrollTick, { viewportTick }, left,
                 onStart = { flyStart(paged) }, onEnd = { flyEnd(paged) },
-                modifier = Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd).fillMaxHeight().width(360.dp).padding(
+                modifier = if (railInPane) {
+                    // Outside padding first: the 360dp flyout lives strictly in
+                    // the remaining pane, not a fixed-width box consumed by rail
+                    // padding. Its 44dp handle stays immediately beside the rail
+                    // (left) or before the right toolbar (right).
+                    Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
+                        .fillMaxHeight().padding(
+                            start = railEnd + 4.dp,
+                            end = railBarChrome.right + (if (area.atRight) 4.dp else 14.dp),
+                            top = railBarChrome.top + 10.dp + (if (chipTop && !left) 46.dp else 0.dp),
+                            bottom = railBarChrome.bottom + 10.dp + when {
+                                left -> 100.dp
+                                pane.second || (!chipTop && !chipLeft) -> 50.dp
+                                else -> 0.dp
+                            },
+                        ).width(360.dp)
+                } else Modifier.align(if (left) Alignment.CenterStart else Alignment.CenterEnd).fillMaxHeight().width(360.dp).padding(
                     top = chrome.top + 10.dp + (if (position == ToolbarPosition.TOP && area.atTop) options else 0.dp) + (if (chipTop && !left) 46.dp else 0.dp),
                     bottom = chrome.bottom + 10.dp + (if (chipTop && area.atBottom) options else 0.dp) + when {
                         left -> 100.dp // the way back's pill, and the chip under it

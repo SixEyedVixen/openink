@@ -67,6 +67,7 @@ class PagedCanvasView(context: Context) : InkSurfaceView(context) {
         clearHistory()
         resetViewport()
         redraw()
+        onTransientPageListChanged()
     }
 
     /** Opening zoom: the widest page fills the free width (100% is defined by A4). */
@@ -85,6 +86,9 @@ class PagedCanvasView(context: Context) : InkSurfaceView(context) {
     private var draft: PageState? = null
     /** An undo or redo took the draft away; the editor shows it again where it belongs. */
     var onDraftGone: () -> Unit = {}
+    /** Non-saving page-list changes: initial load and side-note draft add/remove.
+     * Saved edits (including draft promotion) still use onStructureChanged. */
+    var onTransientPageListChanged: () -> Unit = {}
 
     /** The pages to save: all but the draft. */
     fun savedPages(): List<Page> = pages.filter { it !== draft }.map { it.page }
@@ -115,7 +119,8 @@ class PagedCanvasView(context: Context) : InkSurfaceView(context) {
             if (state !== draft) dropDraft()
             return pages.indexOf(state)
         }
-        dropDraft()
+        // Replacing a transient draft is one page-list update, after the new layout exists.
+        dropDraft(notify = false)
         val place = source?.let { order(it.pageId) } ?: 0
         val at = pages.indexOfLast { p -> p.page.source?.let { order(it.pageId) in 0..place } == true } + 1
         // Looks like the notes around it (the size of a PDF page isn't taken over).
@@ -129,15 +134,17 @@ class PagedCanvasView(context: Context) : InkSurfaceView(context) {
         relayout()
         if (first) resetViewport()
         redraw()
+        onTransientPageListChanged()
         return at
     }
 
-    private fun dropDraft() {
+    private fun dropDraft(notify: Boolean = true) {
         val state = draft ?: return
         draft = null
         clearSelection()
         pages.remove(state)
         relayout()
+        if (notify) onTransientPageListChanged()
     }
 
     /** The draft becomes a page like the others: something was put on it, or the pages were rearranged. */
@@ -299,6 +306,17 @@ class PagedCanvasView(context: Context) : InkSurfaceView(context) {
         offsetY = padTop + 8 * density - tops[index] * scale
         clampViewport()
         notifyUserScroll()
+    }
+
+    /** Rail taps use stable page ids: resolve against the live order, not a stale thumbnail index.
+     * Keep the existing zoom and use the normal native scroll/clamp; a vanished page or active
+     * canvas gesture is a no-op. */
+    fun goToPagePreservingZoom(pageId: String): Boolean {
+        if (pages.none { it.page.id == pageId } || !preparePageRailJump()) return false
+        val index = pages.indexOfFirst { it.page.id == pageId }
+        if (index < 0) return false
+        goToPage(index)
+        return true
     }
 
     // ---- Fast-scroll handle ([FastScroll]) ---------------------------------------------------

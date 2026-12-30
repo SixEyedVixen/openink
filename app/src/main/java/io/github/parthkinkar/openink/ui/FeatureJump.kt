@@ -60,7 +60,7 @@ internal object Spotlight {
     fun light(spot: Spot) {
         val (where, called) = when (spot) {
             Spot.STYLUS_ONLY -> Cluster.LEFT to listOf("Stylus only", "Fingers draw")
-            Spot.PAGES -> Cluster.LEFT to listOf("Pages")
+            Spot.PAGES, Spot.SLIM_PAGES -> Cluster.LEFT to listOf("Pages")
             Spot.SEARCH -> Cluster.LEFT to listOf("Search")
             Spot.SUMMARIZE -> Cluster.LEFT to listOf("Summarize")
             Spot.SWITCH -> Cluster.LEFT to listOf("Switch notebook", "Notes")

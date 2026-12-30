@@ -997,6 +997,29 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
 
     protected fun stopFling() = scroller.forceFinished(true)
 
+    /** Opening/closing the rail must not shift the chrome under an active canvas gesture. */
+    fun canChangeRailLayout(): Boolean {
+        return mode == Mode.IDLE && activePointerId == MotionEvent.INVALID_POINTER_ID &&
+            markerDrag == null && !rulerGesture && crop == null && markTap == null && linkDown == null &&
+            !fingerTaps.possible
+    }
+
+    /** A tap in the independent Pages rail is explicit navigation, but must not move the page
+     * under a pen or an object gesture already in progress on the canvas. Land any finished ink
+     * through the existing native helper before moving the viewport. Never end a live stroke
+     * or clear the history merely to navigate. */
+    protected fun preparePageRailJump(): Boolean {
+        if (!canChangeRailLayout() || activeStrokeId != null) return false
+        stopFling()
+        landInk()
+        // The native landing wait is bounded. If ink is still pending, keep the
+        // viewport in place; the next deliberate tap can safely navigate.
+        if (strokeRegions.isNotEmpty() || stickyStrokeTargets.isNotEmpty()) return false
+        lastTouchAt = SystemClock.uptimeMillis()
+        followAnim?.cancel()
+        return true
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!::brush.isInitialized) return false
