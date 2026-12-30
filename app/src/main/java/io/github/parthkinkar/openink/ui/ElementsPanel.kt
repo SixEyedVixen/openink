@@ -79,6 +79,7 @@ import io.github.parthkinkar.openink.model.LinkMarkElement
 import io.github.parthkinkar.openink.model.TaskMarkElement
 import io.github.parthkinkar.openink.storage.BuiltInElements
 import io.github.parthkinkar.openink.storage.ClipContent
+import io.github.parthkinkar.openink.storage.ClipEntry
 import io.github.parthkinkar.openink.storage.ClipboardHistory
 import io.github.parthkinkar.openink.storage.DiskDispatcher
 import io.github.parthkinkar.openink.storage.ElementLibrary
@@ -105,9 +106,11 @@ private object ElementThumbs {
 
     fun ready(item: LibraryItem): Bitmap? = cache.get(item.id)
 
-    suspend fun load(library: ElementLibrary, item: LibraryItem): Bitmap? = ready(item) ?: withContext(Dispatchers.IO) {
+    suspend fun load(app: OpeninkApp, item: LibraryItem): Bitmap? = ready(item) ?: withContext(Dispatchers.IO) {
+        val library = app.elements
         runCatching {
             when {
+                item.copied -> ClipboardHistory.loadThumb(app.clipboard.thumbFile(item.id.removePrefix(LibraryItem.COPY)))
                 item.builtIn -> BuiltInElements.elements(item.id)?.let { ClipboardHistory.render(emptyList(), it, library.assets, item.width, item.height) }
                 item.kind == LibraryKind.IMAGE -> small(File(library.assets, item.files.single()))
                 else -> ClipboardHistory.loadThumb(library.thumbFile(item.id))
@@ -125,8 +128,9 @@ private object ElementThumbs {
 }
 
 @Composable
-private fun ElementThumb(library: ElementLibrary, item: LibraryItem, modifier: Modifier) {
-    val bitmap by produceState(ElementThumbs.ready(item), item.id) { value = ElementThumbs.load(library, item) }
+internal fun ElementThumb(item: LibraryItem, modifier: Modifier) {
+    val app = LocalContext.current.applicationContext as OpeninkApp
+    val bitmap by produceState(ElementThumbs.ready(item), item.id) { value = ElementThumbs.load(app, item) }
     bitmap?.let { ElementPicture(it, item.name, modifier) }
 }
 
@@ -164,6 +168,7 @@ internal fun ElementsPanel(
     val app = context.applicationContext as OpeninkApp
     val library = app.elements
     val index by library.state.collectAsState()
+    val copies by app.clipboard.entries.collectAsState()
     val scope = rememberCoroutineScope()
     val c = Oi.colors
     val shownTab = index.tabOr(tab)
@@ -300,14 +305,14 @@ internal fun ElementsPanel(
                 for (p in index.packs) OiChip(p.name, !searching && shownTab == p.id, { pick(p.id) })
                 OiChip("New pack", false, { dialog = ElementsDialog.NewPack() }, sym = Sym.Add)
             }
-            val items = remember(index, shownTab, query) { index.shown(shownTab, query) }
+            val items = remember(index, copies, shownTab, query) { if (shownTab == LibraryIndex.RECENT && query.isBlank()) recentThings(index, copies) else index.shown(shownTab, query) }
             if (busy) Text("Importing…", style = OiType.Meta, color = c.textMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             if (items.isEmpty()) {
                 Box(Modifier.fillMaxWidth().weight(1f).padding(24.dp), contentAlignment = Alignment.Center) {
                     Text(
                         when {
                             query.isNotBlank() -> "Nothing found"
-                            shownTab == LibraryIndex.RECENT -> "What you insert or save shows up here."
+                            shownTab == LibraryIndex.RECENT -> "What you copy, insert or save shows up here."
                             shownTab == LibraryIndex.FAVOURITES -> "Tap the star on an element to keep it here."
                             else -> "This pack is empty. Import pictures from the ⋮ menu, or select something with the lasso and pick More → Add to library."
                         },
@@ -329,7 +334,7 @@ internal fun ElementsPanel(
                     }
                     ElementTile(
                         item, index.packs, pane = { pane }, menu = menuOf == item.id, onMenu = { menuOf = if (it) item.id else null },
-                        thumb = { ElementThumb(library, item, it) },
+                        thumb = { ElementThumb(item, it) },
                         target = target == item.id, movable = ordered, onPlaced = { tiles[item.id] = it },
                         onTap = { onInsert(item, null) },
                         onDrag = { at ->
@@ -347,7 +352,8 @@ internal fun ElementsPanel(
                             else if (ordered) tileAt(at)?.let { other -> edit { place(item.id, other) } }
                         },
                         onEdit = ::edit, onDialog = { dialog = it },
-                        onMove = { to -> if (item.builtIn) edit { copyInto(item, to) } else edit { move(item.id, to) } },
+                        onMove = { to -> edit { app.putInto(item, to) } },
+                        onLeaveRecent = { edit { app.clipboard.leaveRecent(item.id.removePrefix(LibraryItem.COPY)) } },
                     )
                 }
                 if (query.isBlank() && shownTab == LibraryIndex.BUILT_IN) for (p in BuiltInElements.packs) {
@@ -358,7 +364,7 @@ internal fun ElementsPanel(
         }
         dragged?.let { (item, at) ->
             val side = 96.dp
-            ElementThumb(library, item, Modifier.offset { IntOffset(at.x.roundToInt() - side.roundToPx() / 2, at.y.roundToInt() - side.roundToPx() / 2) }.size(side))
+            ElementThumb(item, Modifier.offset { IntOffset(at.x.roundToInt() - side.roundToPx() / 2, at.y.roundToInt() - side.roundToPx() / 2) }.size(side))
         }
     }
 
@@ -376,7 +382,7 @@ internal fun ElementsPanel(
         is ElementsDialog.NewPack -> NameDialog("New pack", "", "Create", { name ->
             dialog = null
             scope.launch {
-                val made = withContext(DiskDispatcher) { runCatching { library.addPack(name).also { p -> d.move?.let { if (it.builtIn) library.copyInto(it, p.id) else library.move(it.id, p.id) } } }.getOrNull() }
+                val made = withContext(DiskDispatcher) { runCatching { library.addPack(name).also { p -> d.move?.let { app.putInto(it, p.id) } } }.getOrNull() }
                 if (made != null) onTab(made.id) else say("That couldn't be saved")
             }
         }, { dialog = null })
@@ -401,6 +407,19 @@ private fun ElementLibrary.copyInto(item: LibraryItem, to: String) {
     copyBuiltIn(item.id, to) { out -> ClipboardHistory.render(emptyList(), drawn, assets, item.width, item.height).compress(Bitmap.CompressFormat.PNG, 100, out) }
 }
 
+/** [item] in the user's pack [to]: moved there, or a copy of it if it's one of the app's own or was only copied. */
+private fun OpeninkApp.putInto(item: LibraryItem, to: String) {
+    if (!item.copied) { if (item.builtIn) elements.copyInto(item, to) else elements.move(item.id, to); return }
+    val id = item.id.removePrefix(LibraryItem.COPY)
+    val copy = clipboard.read(id) ?: throw java.io.IOException("The copy is gone")
+    val thumb = clipboard.thumbFile(id)
+    val kept = elements.addSelection(copy.strokes, copy.elements, copy.assetDir, copy.width, copy.height, item.name, to, emptyList()) { out -> thumb.inputStream().use { it.copyTo(out) } }
+    if (kept != null) clipboard.leaveRecent(id)
+}
+
+/** The library's recent things, with what was copied lately. */
+internal fun recentThings(index: LibraryIndex, copies: List<ClipEntry>) = index.recent(copies.filter { it.recent }.map { it.asItem() }, System.currentTimeMillis())
+
 /** One element. */
 @Composable
 internal fun ElementTile(
@@ -410,6 +429,8 @@ internal fun ElementTile(
     onEdit: (ElementLibrary.() -> Unit) -> Unit, onDialog: (ElementsDialog) -> Unit,
     /** Into another pack (a copy, for one of the app's own). */
     onMove: (String) -> Unit,
+    /** For something that was only copied: off the list. */
+    onLeaveRecent: () -> Unit = {},
     thumb: @Composable (Modifier) -> Unit,
     /** What is being dragged would take this one's place. */
     target: Boolean, movable: Boolean, onPlaced: (LayoutCoordinates) -> Unit,
@@ -456,9 +477,9 @@ internal fun ElementTile(
             Box(Modifier.fillMaxWidth().aspectRatio(1.15f), contentAlignment = Alignment.Center) {
                 thumb(Modifier.fillMaxSize().padding(8.dp))
                 val star = item.use.favourite
-                // On a spot of its own, to be seen on any picture.
-                Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).background(c.card.copy(alpha = 0.8f), CircleShape))
-                Box(
+                // On a spot of its own, to be seen on any picture. What was only copied can't be a favourite yet.
+                if (!item.copied) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).background(c.card.copy(alpha = 0.8f), CircleShape))
+                if (!item.copied) Box(
                     Modifier.align(Alignment.TopEnd).size(30.dp).clip(CircleShape).clickable { onEdit { setFavourite(item.id, !star) } }
                         .semantics { contentDescription = if (star) "Remove ${item.name} from favourites" else "Add ${item.name} to favourites" },
                     contentAlignment = Alignment.Center,
@@ -475,9 +496,12 @@ internal fun ElementTile(
         var moving by remember(menu) { mutableStateOf(false) }
         OiMenu(menu, { onMenu(false) }, width = 220.dp) {
             if (moving) {
-                OiMenuLabel(if (item.builtIn) "Copy to" else "Move to")
+                OiMenuLabel(if (item.copied) "Save to" else if (item.builtIn) "Copy to" else "Move to")
                 for (p in packs) OiMenuItem(p.name, Sym.Folder, selected = p.id == item.pack, onClick = { onMenu(false); onMove(p.id) })
                 OiMenuItem("New pack", Sym.Add, onClick = { onMenu(false); onDialog(ElementsDialog.NewPack(item)) })
+            } else if (item.copied) {
+                OiMenuItem("Save to pack", Sym.DriveFileMove, onClick = { moving = true }, description = "Or it leaves this list after a few days")
+                OiMenuItem("Remove from Recent", Sym.Close, onClick = { onMenu(false); onLeaveRecent() })
             } else {
                 OiMenuItem(if (item.use.favourite) "Remove from favourites" else "Favourite", Sym.Star, onClick = { onMenu(false); onEdit { setFavourite(item.id, !item.use.favourite) } })
                 if (!item.builtIn) {

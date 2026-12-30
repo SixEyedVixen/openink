@@ -68,6 +68,33 @@ class ElementLibraryTest {
         assertEquals(sticker.files.single(), (b.read(sticker.id)!!.elements.single() as ImageElement).asset)
     }
 
+    private fun copy(id: String, at: Long, recent: Boolean = true) = io.github.parthkinkar.openink.storage.ClipEntry(id, at, "Ink", 30f, 20f, recent)
+
+    @Test fun copiesAreRecentForAFewDays() {
+        val a = library()
+        val pack = a.addPack("Biology")
+        val saved = a.group(pack.id, "Diagram")!! // at 1002
+        val day = 24 * 60 * 60 * 1000L
+        fun recent(now: Long, vararg copies: io.github.parthkinkar.openink.storage.ClipEntry) = a.state.value.recent(copies.map { it.asItem() }, now)
+        val old = copy("old", 500L); val new = copy("new", 2_000L)
+        assertEquals("newest first", listOf("copy:new", saved.id, "copy:old"), recent(3_000L, new, old).map { it.id })
+        assertEquals(listOf(true, false, true), recent(3_000L, new, old).map { it.copied })
+        assertEquals("two days later", 3, recent(2 * day, new, old).size)
+        assertEquals("copies go, what was saved stays", listOf(saved.id), recent(4 * day, new, old).map { it.id })
+        a.markUsed(saved.id); a.markUsed(saved.id)
+        assertTrue("copies aren't in the library itself", a.state.value.all.none { it.copied })
+    }
+
+    @Test fun copiesTakenOffRecentStayInTheClipboard() {
+        val dir = File(base, "clipboard").apply { mkdirs() }
+        for (id in listOf("a", "b")) File(dir, id).mkdirs()
+        File(dir, "index.json").writeText("""{"entries":[{"id":"a","time":5,"label":"Ink","w":1,"h":1},{"id":"b","time":4,"label":"Text box","w":1,"h":1}]}""")
+        fun read() = io.github.parthkinkar.openink.storage.ClipboardHistory(dir).apply { load() }
+        assertEquals("saved by an older version", listOf(true, true), read().entries.value.map { it.recent })
+        read().leaveRecent("a")
+        assertEquals(listOf("a" to false, "b" to true), read().entries.value.map { it.id to it.recent })
+    }
+
     @Test fun morethanTheClipboardHoldsIsKept() {
         val a = library()
         val pack = a.addPack("Many")

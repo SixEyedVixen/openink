@@ -639,8 +639,10 @@ internal class ToolbarState(
     val canPaste: Boolean, val onPaste: () -> Unit,
     val canUndo: Boolean, val canRedo: Boolean,
     val onUndo: () -> Unit, val onRedo: () -> Unit,
-    /** The panel with stickers and saved elements is open. */
-    val elementsOpen: Boolean, val onElements: () -> Unit,
+    /** Stickers and saved elements: their bar or panel is open. A tap shows or hides the bar, a second quick one opens the panel. */
+    val elementsOpen: Boolean, val onElements: () -> Unit, val onElementsPanel: () -> Unit,
+    /** The library's bar, in place of the tool's settings (null: not open). Gets whether it's vertical. */
+    val elementsBar: (@Composable (Boolean) -> Unit)?,
     /** The Image card: Android's photo picker, or the picture on Android's clipboard. */
     val onInsertImage: () -> Unit,
     val canPasteImage: () -> Boolean, val onPasteImage: () -> Unit,
@@ -709,7 +711,7 @@ internal fun Toolbar(
                             }
                         }
                     }
-                    ToolId.ELEMENTS -> ToolButton(id.label, selected = elementsOpen, onClick = { if (!taps.isSecond(id)) onElements() }) { outline -> ToolGlyph(id, outline) }
+                    ToolId.ELEMENTS -> ToolButton(id.label, selected = elementsOpen, onClick = { if (taps.isSecond(id)) onElementsPanel() else onElements() }) { outline -> ToolGlyph(id, outline) }
                     // An add-on, not a tool: it's shown or put away, whatever the tool.
                     ToolId.RULER -> ToolButton(id.label, selected = ruler.on, modifier = Modifier.onGloballyPositioned { spots[id] = it }, onClick = {
                         if (taps.isSecond(id)) { onToolSettings(id, spot(id)); return@ToolButton }
@@ -854,6 +856,7 @@ private fun ToolButton(
  */
 @Composable
 internal fun ToolOptionsBar(state: ToolbarState, vertical: Boolean) = with(state) {
+    if (elementsBar != null) { elementsBar.invoke(vertical); return@with }
     if (!ruler.on) { CurrentToolOptions(state, vertical); return@with }
     val content: @Composable () -> Unit = {
         if (rulerBar) {

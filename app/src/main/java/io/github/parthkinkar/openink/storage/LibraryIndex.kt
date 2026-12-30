@@ -32,10 +32,13 @@ data class LibraryItem(
     val use: LibraryUse = LibraryUse(),
 ) {
     val builtIn get() = id.startsWith(BUILT_IN)
+    /** Not in the library: something copied lately, shown among the recent things ([ClipEntry.asItem]). */
+    val copied get() = id.startsWith(COPY)
 
     companion object {
         /** Start of the ids of the app's own items and packs. */
         const val BUILT_IN = "openink:"
+        const val COPY = "copy:"
     }
 }
 
@@ -86,6 +89,10 @@ data class LibraryIndex(
             else -> inPack(tab)
         }
     }
+
+    /** [RECENT] with what was copied in the last days ([copies]), newest first. */
+    fun recent(copies: List<LibraryItem>, now: Long): List<LibraryItem> =
+        (shown(RECENT) + copies.filter { now - it.createdAt < COPIES_STAY }).sortedByDescending { maxOf(it.use.at, it.createdAt) }.take(MAX_RECENT)
 
     /** A pack in the order the user gave it. */
     private fun inPack(pack: String) = seen.filter { it.pack == pack }.sortedWith(compareBy<LibraryItem> { it.use.place ?: -1 }.thenByDescending { it.createdAt })
@@ -142,6 +149,8 @@ data class LibraryIndex(
         const val BUILT_IN = "built-in"
         val TABS = listOf(RECENT, FAVOURITES, BUILT_IN)
         private const val MAX_RECENT = 60
+        /** How long a copy is among the recent things: three days. */
+        const val COPIES_STAY = 3 * 24 * 60 * 60 * 1000L
         private const val MAX_NAME = 80
         private const val MAX_TAGS = 20
 

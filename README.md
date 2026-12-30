@@ -128,7 +128,8 @@ is about 47 MB; AI models are separate, optional downloads.
   hold a picture or sticky note to select it
 - **Stickers and elements** (star, rearrange, move or delete each one): a library that keeps what you save with the lasso (writing, shapes, tables, pictures; it
   stays editable) and pictures you import (PNG, WebP, simple SVG). Tap one to insert it or drag it to its place.
-  Packs, favourites, names and tags keep it tidy; a pack can be saved as a file and opened on another tablet. Callouts,
+  The library's own bar beside the toolbar has what you used, saved or copied lately, one tap from the page; copies leave it
+  after three days unless you save them to a pack. Packs, favourites, names and tags keep it tidy; a pack can be saved as a file and opened on another tablet. Callouts,
   arrows, checkboxes and study labels are included. It's in the notes folder, but not synced to Drive
 - **Tables**: tap or drag with the table tool; header row and column, border width and colour, fill.
   Tap a cell to pick it and again to type in it (rows grow with the text). Drag over cells, or tap the bars
