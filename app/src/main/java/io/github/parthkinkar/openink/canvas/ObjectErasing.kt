@@ -21,13 +21,19 @@ import kotlin.math.sin
  */
 object ObjectErasing {
 
+    /**
+     * Time from one sample along an outline to the next, in ms. Ink evens out what lies within about
+     * 20 ms: any closer and it would flatten the curves, so ellipses shrink and waves get lower.
+     */
+    private const val SAMPLE_MS = 12L
+
     /** The shape's outline as ink strokes (an arrow is two: the line and its head), of the moment it was drawn. */
     fun shapeAsInk(e: ShapeElement): List<Stroke> {
         val lines = samples(e)
         val brushes = lines.map { it.first }.distinct().associateWith { Brushes.shapeBrush(e.strokeArgb, e.strokeWidth, it) }
         return lines.mapNotNull { (line, points) ->
             val batch = MutableStrokeInputBatch()
-            points.forEachIndexed { i, (x, y) -> batch.add(StrokeInput.create(x = x, y = y, elapsedTimeMillis = i.toLong(), toolType = InputToolType.TOUCH)) }
+            points.forEachIndexed { i, (x, y) -> batch.add(StrokeInput.create(x = x, y = y, elapsedTimeMillis = i * SAMPLE_MS, toolType = InputToolType.TOUCH)) }
             runCatching { Stroke(brushes.getValue(line), batch) }.getOrNull()?.also { InkMarks.set(it, e.moment) }
         }
     }
