@@ -29,7 +29,9 @@ needed, and your notes stay on your device.
 2. Open it. Android asks you to allow installing apps from your browser or file manager.
 
 From version 1.1.0, later updates can be installed from **Settings → About → Check for updates**.
-Always install over the current version; uninstalling deletes the notes on the tablet.
+Always install over the current version. Uninstalling deletes the notes on the tablet, unless you tick
+**Keep app data** in Android's uninstall dialog; then they're back when you install Openink again on that
+tablet. It's no backup: for that, use Google Drive sync or a notes folder.
 
 Needs Android 10 or newer on an ARM tablet (nearly all of them). A stylus is recommended. The app
 is about 47 MB; AI models are separate, optional downloads.

@@ -1,6 +1,6 @@
 # Openink privacy policy
 
-Last updated: 29 December 2026
+Last updated: 30 December 2026
 
 Openink is a note-taking app for Android tablets. Its developer runs no server and receives no
 data from the app. It has no ads, and no analytics, tracking or crash reporting of its own.
@@ -192,7 +192,9 @@ PDFs, your own sound files and the notes folder are chosen through Android's pic
 
 ## Removing your data
 
-Uninstalling Openink deletes everything it stored on the device.
+Uninstalling Openink deletes everything it stored on the device, unless you tick "Keep app data" in Android's uninstall dialog.
+Then Android keeps it on the device for when you install Openink again. To delete it after all, install Openink again and
+uninstall it without ticking the box.
 
 ## Contact
 

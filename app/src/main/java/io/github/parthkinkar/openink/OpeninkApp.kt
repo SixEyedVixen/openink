@@ -104,7 +104,8 @@ class OpeninkApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // Private app storage: other apps can't read it. Removed if the app is uninstalled
+        // Private app storage: other apps can't read it. Removed if the app is uninstalled,
+        // unless the user keeps the app's data in Android's dialog
         // (optional Google Drive sync is the backup).
         val root = File(filesDir, "library")
         notebookStore = NotebookStore(root)

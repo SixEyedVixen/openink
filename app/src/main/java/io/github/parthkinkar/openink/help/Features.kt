@@ -201,6 +201,7 @@ object Features {
         // ---- Backup and app
         Feature("Google Drive backup", Topic.SAFE, "Backs up your notes to your own Drive, with PDF copies. Off until you connect it.", "sync, cloud, backup, back up, other device, second tablet, google account, restore", set("drive_sync")),
         Feature("Notes folder", Topic.SAFE, "Saves every notebook to a folder you pick, without an account. Deleted notebooks stay there for 30 days.", "backup, local backup, sd card, syncthing, nas, export all, restore, recover deleted notebook, recycle bin, trash, files, new tablet, dropbox, onedrive, nextcloud", set("notes_folder")),
+        Feature("Keep notes when uninstalling", Topic.SAFE, "Tick Keep app data in Android's uninstall dialog, and your notes are back when you install Openink again on this tablet.", "uninstall, reinstall, remove app, delete app, lose notes, keep data"),
         Feature("Dark theme", Topic.SAFE, "The app's own look: light, dark or like the tablet.", "dark mode, light mode, theme, appearance, night theme", set("appearance_theme")),
         Feature("Pure black theme", Topic.SAFE, "Black in place of dark grey in the dark theme.", "amoled, oled, true black, black app, black theme", set("appearance_pure_black")),
         Feature("Storage used", Topic.SAFE, "What takes up space, and Clear cache.", "disk space, clear cache, size, full storage, memory", set("storage_cache")),

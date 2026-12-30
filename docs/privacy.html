@@ -11,7 +11,7 @@
 <body>
 <main>
 <h1>Openink privacy policy</h1>
-<p>Last updated: 29 December 2026</p>
+<p>Last updated: 30 December 2026</p>
 <p>Openink is a note-taking app for Android tablets. Its developer runs no server and receives no
 data from the app. It has no ads, and no analytics, tracking or crash reporting of its own.</p>
 <h2>Your notes</h2>
@@ -170,7 +170,9 @@ Android's installer for an Openink update; you allow it yourself and confirm eac
 WorkManager needs to run those syncs, the notes folder and model downloads (wake lock, start after reboot, foreground service), showing notifications (the progress of a model download, and reminders for tasks with a due date; Android asks you first, when you set the first due date; and the focus timer's countdown and end alert, asked when you first start the timer; and a running recording), the microphone (only for audio recordings; Android asks you the first time you tap Record; while one runs, a microphone foreground service with a notification keeps it going), and exact alarms (so a task reminder or the end of a focus timer phase comes on time; set again after a restart; for the timer, Android may ask you to allow "Alarms & reminders"). Focus sounds are generated on the device or played from files on it; while a timer with a sound runs, a media-playback foreground service (no permission prompt) keeps the sound going with the screen off. Focus timer settings, the sound mix, downloaded sounds, your own sound files and session counts stay on the device and are not synced. Pictures,
 PDFs, your own sound files and the notes folder are chosen through Android's pickers, so Openink asks for no storage permission.</p>
 <h2>Removing your data</h2>
-<p>Uninstalling Openink deletes everything it stored on the device.</p>
+<p>Uninstalling Openink deletes everything it stored on the device, unless you tick "Keep app data" in Android's uninstall dialog.
+Then Android keeps it on the device for when you install Openink again. To delete it after all, install Openink again and
+uninstall it without ticking the box.</p>
 <h2>Contact</h2>
 <p>Questions: <a href="https://github.com/Parth-Kinkar/openink/issues">open an issue on GitHub</a>.</p>
 <footer>
