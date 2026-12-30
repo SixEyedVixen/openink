@@ -1,5 +1,6 @@
 package io.github.parthkinkar.openink.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,6 +16,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.parthkinkar.openink.canvas.InkSurfaceView
 import io.github.parthkinkar.openink.canvas.LineStyle
@@ -41,6 +43,7 @@ internal fun ShapeBar(surface: InkSurfaceView, shape: ShapeElement, colors: List
         return
     }
     val style = LineStyle.entries.firstOrNull { it.name == shape.lineStyle } ?: LineStyle.SOLID
+    val context = LocalContext.current
     // Out of the way while a dot is being pulled.
     Box(Modifier.alpha(if (surface.draggingShape) 0.35f else 1f)) {
         ContextBar {

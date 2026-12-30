@@ -7111,7 +7111,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     /** Shape tool settings (set by the toolbar). */
     var shapeKind = ShapeKind.LINE
         set(value) {
-            if (value != field) stopGrowing()
+            // Another kind was picked to draw it: it may start right on the shape that was being changed.
+            if (value != field) { stopGrowing(); endShapeEdit() }
             field = value
         }
     /** How a new shape of that kind looks. */
@@ -7401,7 +7402,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
 
     /**
      * A touch while a shape is being changed: true if it takes hold of the shape. A finger that only
-     * scrolls can still pull its dots, but not the shape itself. Any other touch that draws puts it down.
+     * scrolls can still pull its dots, but not the shape itself; nor can a pen that writes. Any other
+     * touch that draws puts it down.
      */
     private fun grabShape(event: MotionEvent, index: Int, stylus: Boolean): Boolean {
         val (key, e) = editedShape() ?: return false
@@ -7415,7 +7417,9 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         val dot = if (turns) null else shapeDotAt(x, y, stylus)
         val dx = toDocX(x) - ox
         val dy = toDocY(y) - oy
-        if (!turns && dot == null && (scrolls || e.locked || !onShape(e, dx, dy, dx, dy, SHAPE_TOUCH_DP * density / scale))) {
+        // With a pen or the text tool only the dots are for the shape: on and inside it there's writing.
+        val takesHold = tool == Tool.SHAPE || tool == Tool.LASSO
+        if (!turns && dot == null && (scrolls || !takesHold || e.locked || !onShape(e, dx, dy, dx, dy, SHAPE_TOUCH_DP * density / scale))) {
             if (!scrolls) endShapeEdit()
             return false
         }
