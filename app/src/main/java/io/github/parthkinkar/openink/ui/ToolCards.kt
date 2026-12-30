@@ -451,7 +451,7 @@ internal fun PenCardContent(
     )
     CardHint("Evens out small shakes. The ink trails a little behind the pen.")
     SwitchRow("Scribble to erase", "Scratch back and forth over ink to erase", on = scribble, onChange = onScribble)
-    SwitchRow("Hold to straighten", "Keep the pen still at the end of a line", on = hold, onChange = onHold)
+    SwitchRow("Hold to draw shapes", "Keep the pen still at the end of a line, circle, box, triangle or arrow", on = hold, onChange = onHold)
     CardLabel("Colour")
     CardColours(palette, color, night, onPick = onColor, onWheel = { wheel = true }, edit = paletteId)
     if (wheel) ColorPickerDialog(initial = color.inkAt(night), onPick = { onColor(it.pickedAt(night)) }, onDismiss = { wheel = false })

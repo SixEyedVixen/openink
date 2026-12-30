@@ -8,7 +8,6 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,9 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -130,7 +127,7 @@ private object ElementThumbs {
 @Composable
 private fun ElementThumb(library: ElementLibrary, item: LibraryItem, modifier: Modifier) {
     val bitmap by produceState(ElementThumbs.ready(item), item.id) { value = ElementThumbs.load(library, item) }
-    bitmap?.let { Image(it.asImageBitmap(), item.name, contentScale = ContentScale.Fit, modifier = modifier) }
+    bitmap?.let { ElementPicture(it, item.name, modifier) }
 }
 
 /** The dialogs of the panel. */
@@ -404,7 +401,7 @@ private fun ElementLibrary.copyInto(item: LibraryItem, to: String) {
     copyBuiltIn(item.id, to) { out -> ClipboardHistory.render(emptyList(), drawn, assets, item.width, item.height).compress(Bitmap.CompressFormat.PNG, 100, out) }
 }
 
-/** One element on white, as on paper. */
+/** One element. */
 @Composable
 internal fun ElementTile(
     item: LibraryItem, packs: List<LibraryPack>, pane: () -> LayoutCoordinates?,
@@ -456,14 +453,16 @@ internal fun ElementTile(
                     }
                 },
         ) {
-            Box(Modifier.fillMaxWidth().aspectRatio(1.15f).background(Color.White), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().aspectRatio(1.15f), contentAlignment = Alignment.Center) {
                 thumb(Modifier.fillMaxSize().padding(8.dp))
                 val star = item.use.favourite
+                // On a spot of its own, to be seen on any picture.
+                Box(Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).background(c.card.copy(alpha = 0.8f), CircleShape))
                 Box(
                     Modifier.align(Alignment.TopEnd).size(30.dp).clip(CircleShape).clickable { onEdit { setFavourite(item.id, !star) } }
                         .semantics { contentDescription = if (star) "Remove ${item.name} from favourites" else "Add ${item.name} to favourites" },
                     contentAlignment = Alignment.Center,
-                ) { SymIcon(Sym.Star, size = 16.dp, tint = if (star) Color(0xFFE0A100) else Color(0xFFB4B8C4), filled = star) }
+                ) { SymIcon(Sym.Star, size = 16.dp, tint = if (star) Color(0xFFE0A100) else c.textMuted, filled = star) }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(item.name, style = OiType.Meta.copy(fontSize = 11.5.sp), color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
@@ -557,8 +556,8 @@ internal fun SaveToLibraryDialog(
     }
     OiDialog(onDismiss, gap = 14.dp) {
         OiDialogTitle("Save to library")
-        Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(14.dp)).background(Color.White).border(1.dp, c.outline, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-            picture?.let { Image(it.asImageBitmap(), "Preview", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(12.dp)) }
+        Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(14.dp)).background(c.field).border(1.dp, c.outline, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+            picture?.let { ElementPicture(it, "Preview", Modifier.fillMaxSize().padding(12.dp)) }
         }
         OiTextField(name, { name = it }, placeholder = "Name", onDone = ::save)
         Text("Pack", style = OiType.Caps, color = c.textFaint)

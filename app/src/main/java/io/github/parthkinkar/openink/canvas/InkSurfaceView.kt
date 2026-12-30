@@ -118,7 +118,31 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         val transform = if (contentSlide == 0f) regionToScreen else Matrix(regionToScreen).apply { postTranslate(0f, -contentSlide) }
         NightMode.drawElements(canvas, elements.filter { it !is TapeElement && !isHidden(it) && it.id != editingElementId && it.id != tablePreview?.id && !(mode == Mode.SHAPE && it.id == growing?.id) }.map(::stickyDragPreview).map(::numbered), night, nightInvertsPictures) { e ->
             if (e is StickyElement) drawSticky(canvas, e, transform)
-            else ElementPainter.draw(canvas, e, assets, erasingWords[e.id]?.second.orEmpty())
+            else ElementPainter.draw(canvas, e, assets, erasingWords[e.id]?.second.orEmpty(), linkBox = e.id !in borderedLinks)
+        }
+    }
+
+    /** Linked ink has a border along it instead of a box around it. */
+    var linkBorders = false
+        set(value) { if (value != field) { field = value; if (!value) borderedLinks = emptySet(); redraw() } }
+
+    /** Links whose ink has its border: nothing else needs the box. */
+    private var borderedLinks: Set<String> = emptySet()
+
+    /** Finds out which links of [regions] (elements to strokes) have ink of their own; before their elements are drawn. */
+    protected fun noteLinkBorders(regions: List<Pair<List<Element>, List<Stroke>>>) {
+        if (!linkBorders) return
+        // Links with objects in them keep the box, so those show too.
+        val only = regions.flatMap { it.first }.filterIsInstance<io.github.parthkinkar.openink.model.LinkMarkElement>().filter { it.members.isEmpty() }.mapTo(HashSet()) { it.id }
+        borderedLinks = if (only.isEmpty()) emptySet() else regions.flatMapTo(HashSet()) { r -> r.second.mapNotNull { s -> if (InkOrder.isHighlighter(s)) null else InkMarks.linkOf(s)?.takeIf(only::contains) } }
+    }
+
+    /** Draws the borders of linked ink, under all ink. */
+    protected fun drawLinkBorders(canvas: Canvas, strokes: List<Stroke>, dark: Boolean, toScreen: Matrix) {
+        if (!linkBorders || playId != null) return
+        for (s in strokes) {
+            if (InkOrder.isHighlighter(s) || InkMarks.linkOf(s) == null) continue
+            renderer.draw(canvas, LinkMarks.border(s, dark), toScreen)
         }
     }
 
@@ -188,9 +212,11 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     protected var nightInvertsPictures = false
         private set
 
-    fun setNight(on: Boolean, invertPictures: Boolean, blackPaper: Boolean) {
-        if (on == nightMode && invertPictures == nightInvertsPictures && blackPaper == NightMode.blackPaper) return
+    /** [blackInks]: see [NightMode.blackInks]. */
+    fun setNight(on: Boolean, invertPictures: Boolean, blackPaper: Boolean, blackInks: Map<Int, Int> = NightMode.blackInks) {
+        if (on == nightMode && invertPictures == nightInvertsPictures && blackPaper == NightMode.blackPaper && blackInks == NightMode.blackInks) return
         NightMode.blackPaper = blackPaper
+        NightMode.blackInks = blackInks
         nightMode = on
         nightInvertsPictures = invertPictures
         onNightChanged()
@@ -941,12 +967,12 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
 
     // ---- Touch input -------------------------------------------------------------------------
 
-    private enum class Mode { IDLE, DRAW, ERASE, PAN, GUTTER_PAN, ZOOM, LASSO, MOVE, SCALE, ROTATE, SHAPE, TEXT_TAP, TEXT_DRAG, TEXT_HANDLE, LASER, BLOCKED, TABLE, LINE, SPACE, SHAPE_EDIT }
+    private enum class Mode { IDLE, DRAW, ERASE, PAN, GUTTER_PAN, ZOOM, LASSO, MOVE, SCALE, ROTATE, SHAPE, TEXT_TAP, TEXT_DRAG, TEXT_HANDLE, LASER, BLOCKED, TABLE, LINE, HELD, SPACE, SHAPE_EDIT }
 
     private val Mode.isSelecting get() = this == Mode.LASSO || this == Mode.MOVE || this == Mode.SCALE || this == Mode.ROTATE
 
     /** Modes where the pen or finger is doing something (a palm or extra finger mustn't turn it into a zoom). */
-    private val Mode.isWorking get() = this == Mode.DRAW || this == Mode.ERASE || this == Mode.LASER || this == Mode.BLOCKED || this == Mode.LINE || this == Mode.SPACE || this == Mode.GUTTER_PAN || this == Mode.SHAPE_EDIT || isSelecting
+    private val Mode.isWorking get() = this == Mode.DRAW || this == Mode.ERASE || this == Mode.LASER || this == Mode.BLOCKED || this == Mode.LINE || this == Mode.HELD || this == Mode.SPACE || this == Mode.GUTTER_PAN || this == Mode.SHAPE_EDIT || isSelecting
 
     private var mode = Mode.IDLE
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
@@ -1069,6 +1095,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                 Mode.LASER -> moveLaser(event)
                 Mode.TABLE -> moveTable(event)
                 Mode.LINE -> moveLine(event)
+                Mode.HELD -> moveHeld(event)
                 Mode.SPACE -> moveSpace(event)
                 Mode.SHAPE_EDIT -> moveShapeEdit(event)
                 Mode.IDLE, Mode.BLOCKED -> Unit
@@ -1936,7 +1963,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                 val rows = Tables.countAt(Tables.rowEdges(t), t.height / 2 + (cos(a) * dy - sin(a) * dx).toFloat())
                 val now = tablePreview
                 // Always from the table as it was: dragging back brings back what was in it.
-                if (now == null || now.rows != rows || now.cols != cols) { tablePreview = Tables.grown(t, rows, cols); redraw() }
+                if (now == null || now.rows != rows || now.cols != cols) tablePreview = Tables.grown(t, rows, cols)
+                redraw() // the + follows the pen, also between two steps
             }
             TableAction.CELLS -> {
                 val (r, c) = tableCellAtScreen(x, y) ?: clampedCell(x, y) ?: return
@@ -2125,13 +2153,25 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         val br = 16 * u
         tableHandle.style = Paint.Style.FILL; tableHandle.color = 0xFF2F9BFF.toInt()
         canvas.drawCircle(-w2 - off, -h2 - off, br, tableHandle)
-        if (picked == null) canvas.drawCircle(w2 + off, h2 + off, br, tableHandle)
+        // While it's dragged the + stays under the pen; rows and columns come and go beside it.
+        val plus = floatArrayOf(w2 + off, h2 + off)
+        if (tableAction == TableAction.PLUS && tablePreview != null) {
+            val start = tableStartElement ?: t
+            tableMatrix(key, start)?.let { from ->
+                plus[0] = start.width / 2 + off; plus[1] = start.height / 2 + off
+                from.mapPoints(plus)
+                plus[0] += tableDragX - tableDownX; plus[1] += tableDragY - tableDownY
+                Matrix().also { m.invert(it) }.mapPoints(plus)
+            }
+        }
+        val (px, py) = plus
+        if (picked == null) canvas.drawCircle(px, py, br, tableHandle)
         tableHandle.color = 0xFFFFFFFF.toInt()
         for (i in -1..1) for (j in 0..1) canvas.drawCircle(-w2 - off + i * 5 * u, -h2 - off + (j - 0.5f) * 6 * u, 1.8f * u, tableHandle)
         tableHandle.style = Paint.Style.STROKE; tableHandle.strokeWidth = 2.5f * u
         if (picked == null) {
-            canvas.drawLine(w2 + off - 7 * u, h2 + off, w2 + off + 7 * u, h2 + off, tableHandle)
-            canvas.drawLine(w2 + off, h2 + off - 7 * u, w2 + off, h2 + off + 7 * u, tableHandle)
+            canvas.drawLine(px - 7 * u, py, px + 7 * u, py, tableHandle)
+            canvas.drawLine(px, py - 7 * u, px, py + 7 * u, tableHandle)
         }
         canvas.restore()
         val lines = aimed
@@ -2366,11 +2406,11 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         }
     }
 
-    // Straight lines: the highlighter's switch, and holding the pen still at the end of a line
+    // Straight lines and neat shapes: the highlighter's switch, and holding the pen still at the end of a stroke
 
     /** The highlighter always draws a straight line from where it starts to where the pen is. */
     var straightHighlighter = false
-    /** Holding the pen still at the end of a nearly straight line makes it straight. */
+    /** Holding the pen still at the end of a nearly straight line makes it straight; at the end of a pen's circle, triangle, box or arrow, that shape. */
     var holdToStraighten = false
 
     /** The stroke being drawn, in document coordinates (for [holdStill]). */
@@ -2394,7 +2434,16 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     private val holdStill = Runnable {
         val id = activeStrokeId ?: return@Runnable
         if (mode != Mode.DRAW || rulerSnap != null) return@Runnable
-        if (!StraightLines.isNearlyStraight(drawnXs, drawnYs, drawnCount, StraightLines.HOLD_MIN_LENGTH_DP * density / scale)) return@Runnable
+        val least = StraightLines.HOLD_MIN_LENGTH_DP * density / scale
+        val straight = StraightLines.isNearlyStraight(drawnXs, drawnYs, drawnCount, least)
+        val shape = if (straight || tool != Tool.PEN) null else ShapeGuess.of(
+            drawnXs, drawnYs, drawnCount, least,
+            ShapeElement(
+                newId(), 0f, 0f, 1f, 1f, 0f, ShapeKind.ELLIPSE, brush.colorIntArgb, brush.size, null,
+                lineStyle = (Brushes.lineStyleOf(brush.family) ?: LineStyle.SOLID).name,
+            ),
+        )
+        if (!straight && shape == null) return@Runnable
         val key = strokeRegions.remove(id) ?: return@Runnable
         val mark = strokeMarks.remove(id)
         strokeBrushes.remove(id)
@@ -2402,6 +2451,15 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         pacer.drop()
         inProgressLayer.cancelStroke(id, null)
         activeStrokeId = null
+        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        if (shape != null) {
+            heldShape = shape
+            heldNow = shape
+            heldMoved = false
+            mode = Mode.HELD
+            redraw()
+            return@Runnable
+        }
         // Its width: the pressure it was mostly drawn with.
         val pressure = drawnPressure.copyOf(drawnCount).also { it.sort() }[drawnCount / 2].coerceIn(0f, 1f)
         beginLine(
@@ -2409,7 +2467,44 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             if (activeIsStylus) InputToolType.STYLUS else InputToolType.TOUCH, StraightLines.HOLD_SNAP_DEGREES, mark, held = true,
         )
         lineHeld = true
-        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+
+    /** The shape made by holding still, as it was recognised and as it is now (document coordinates): until the pen lifts it follows it. */
+    private var heldShape: ShapeElement? = null
+    private var heldNow: ShapeElement? = null
+    private var heldMoved = false
+
+    private fun moveHeld(event: MotionEvent) {
+        val e = heldShape ?: return
+        val index = event.findPointerIndex(activePointerId)
+        if (index < 0) return
+        if (!heldMoved && hypot(event.getX(index) - holdX, event.getY(index) - holdY) <= StraightLines.HOLD_SLOP_DP * density * 2) return
+        heldMoved = true
+        val x = toDocX(event.getX(index))
+        val y = toDocY(event.getY(index))
+        val fromX = toDocX(holdX)
+        val fromY = toDocY(holdY)
+        heldNow = if (e.shape in ShapeHandles.STRAIGHT) {
+            // An arrow's tip goes where the pen goes.
+            val a = ShapeHandles.end(e, 0)
+            val b = ShapeHandles.end(e, 1)
+            ShapeHandles.between(e, a.x, a.y, b.x + x - fromX, b.y + y - fromY)
+        } else {
+            // Larger or smaller around its middle.
+            val was = hypot(fromX - e.cx, fromY - e.cy).coerceAtLeast(minOf(e.width, e.height) / 4)
+            val k = (hypot(x - e.cx, y - e.cy) / was).coerceIn(0.1f, 20f)
+            e.copy(width = e.width * k, height = e.height * k)
+        }
+        redraw()
+    }
+
+    private fun endHeld(commit: Boolean) {
+        val shape = heldNow
+        heldShape = null
+        heldNow = null
+        mode = Mode.IDLE
+        if (commit && shape != null) addObject(shape)
+        redraw()
     }
 
     /** A straight line being drawn (document coordinates); its end follows the pen. */
@@ -3190,6 +3285,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             Mode.TEXT_HANDLE -> { mode = Mode.IDLE; onTextSelectionChanged(); redraw() }
             Mode.LASER -> laserLayer.up(event.eventTime)
             Mode.TABLE -> endTable(commit = true)
+            Mode.HELD -> endHeld(commit = !(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (event.flags and MotionEvent.FLAG_CANCELED) != 0))
             Mode.LINE -> endLine(commit = !(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (event.flags and MotionEvent.FLAG_CANCELED) != 0))
             Mode.SPACE -> endSpace(commit = true)
             Mode.SHAPE_EDIT -> endShapeEditDrag(commit = !(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (event.flags and MotionEvent.FLAG_CANCELED) != 0))
@@ -3215,6 +3311,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             Mode.TEXT_HANDLE -> { mode = Mode.IDLE; onTextSelectionChanged() }
             Mode.LASER -> laserLayer.up(event.eventTime)
             Mode.TABLE -> endTable(commit = false)
+            Mode.HELD -> endHeld(commit = false)
             Mode.LINE -> endLine(commit = false)
             Mode.SPACE -> endSpace(commit = false)
             Mode.SHAPE_EDIT -> endShapeEditDrag(commit = false)
@@ -7352,8 +7449,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         }
         if (growing != null) drawGrowingPoints(canvas)
         if (mode == Mode.LINE) aimed?.let { drawAimed(canvas, it, 0f, 0f) }
-        if (mode != Mode.SHAPE) return
-        val plain = (if (drawingTape != null) draggedTape() else draggedShape()) ?: return
+        if (mode != Mode.SHAPE && mode != Mode.HELD) return
+        val plain = (if (mode == Mode.HELD) heldNow else if (drawingTape != null) draggedTape() else draggedShape()) ?: return
         val a = aimed
         // Locked to an angle: the whole line shows it.
         val shape = if (plain is ShapeElement && a?.angle?.locked == true && plain.shape in ShapeHandles.STRAIGHT) plain.copy(strokeArgb = GUIDE_ARGB) else plain

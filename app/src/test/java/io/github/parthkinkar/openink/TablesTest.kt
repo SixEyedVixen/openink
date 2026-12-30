@@ -69,9 +69,27 @@ class TablesTest {
         assertEquals(TableMerge(0, 2, 2, 2), f.merges.single()); assertEquals("00\n01\n10\n11", f.cell(0, 2).text); assertEquals("03", f.cell(0, 0).text)
         assertEquals("", f.cell(0, 3).text)
         assertEquals("and back", t.merges, (Flip.element(f, true, t.cx, t.cy) as TableElement).merges)
-        // A header column stays first: a block over it comes apart, its text isn't lost.
-        val h = Flip.element(t.copy(headerColumn = true), true, t.cx, t.cy) as TableElement
-        assertTrue(h.merges.isEmpty()); assertEquals("00\n01\n10\n11", h.cell(0, 0).text)
+    }
+
+    @Test fun flippingTakesTheHeaderAlong() {
+        val t = table().copy(headerRow = true, headerColumn = true)
+        fun flip(e: TableElement, across: Boolean) = Flip.element(e, across, e.cx, e.cy) as TableElement
+        val down = flip(t, false)
+        assertEquals("every row changes places", listOf("30", "20", "10", "00"), (0..3).map { down.cell(it, 0).text })
+        assertTrue(Tables.isHeader(down, 3, 2)); assertFalse(Tables.isHeader(down, 0, 2)); assertTrue(Tables.isHeader(down, 0, 0))
+        assertEquals("and back", t.copy(rowIds = t.rowKeys, colIds = t.colKeys), flip(down, false))
+        val across = flip(t, true)
+        assertEquals("03", across.cell(0, 0).text); assertTrue(Tables.isHeader(across, 2, 3)); assertFalse(Tables.isHeader(across, 2, 0))
+        assertEquals(down, ElementCodec.decode(ElementCodec.encode(listOf(down))).single())
+        // Rows and columns come and go before a header at the end.
+        val both = flip(down, true)
+        val more = Tables.grown(both, 6, 5)
+        assertEquals("03", both.cell(3, 0).text); assertEquals("03", more.cell(5, 0).text); assertEquals("00", more.cell(5, 4).text); assertEquals("", more.cell(4, 0).text)
+        val less = Tables.grown(both, 2, 1)
+        assertEquals(2, less.rows); assertEquals(1, less.cols); assertEquals("30", less.cell(0, 0).text); assertEquals("00", less.cell(1, 0).text)
+        assertEquals("00", Tables.grown(both, 1, 1).cell(0, 0).text)
+        // Without a header nothing is at the end.
+        assertFalse(flip(table().copy(headerRow = false), false).headerBottom)
     }
 
     @Test fun draggingThePlus() {

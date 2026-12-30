@@ -163,7 +163,12 @@ object Tables {
         return cells to merges
     }
 
-    fun isHeader(t: TableElement, r: Int, c: Int) = (t.headerRow && r == 0) || (t.headerColumn && c == 0)
+    fun isHeader(t: TableElement, r: Int, c: Int) =
+        (t.headerRow && r == if (t.headerBottom) t.rows - 1 else 0) || (t.headerColumn && c == if (t.headerRight) t.cols - 1 else 0)
+
+    /** Where rows and columns are added or taken away at the end: before a header there, which stays the last. */
+    fun endRow(t: TableElement) = if (t.headerRow && t.headerBottom) t.rows - 1 else t.rows
+    fun endColumn(t: TableElement) = if (t.headerColumn && t.headerRight) t.cols - 1 else t.cols
 
     /** Text of one cell laid out for its column. */
     fun layout(t: TableElement, r: Int, c: Int, colWidth: Float = span(t, r, c).let { s -> (s.left..s.right).sumOf { t.colWidths[it].toDouble() }.toFloat() * t.width }): StaticLayout {
@@ -255,10 +260,10 @@ object Tables {
         val r = rows.coerceAtLeast(1)
         val c = cols.coerceAtLeast(1)
         var next = t
-        while (next.rows < r) next = insertRow(next, next.rows)
-        while (next.cols < c) next = insertColumn(next, next.cols)
-        if (next.rows > r) next = deleteRows(next, r, next.rows - 1) ?: next
-        if (next.cols > c) next = deleteColumns(next, c, next.cols - 1) ?: next
+        while (next.rows < r) next = insertRow(next, endRow(next))
+        while (next.cols < c) next = insertColumn(next, endColumn(next))
+        if (next.rows > r) endRow(next).let { end -> next = deleteRows(next, end - minOf(next.rows - r, end), end - 1) ?: next }
+        if (next.cols > c) endColumn(next).let { end -> next = deleteColumns(next, end - minOf(next.cols - c, end), end - 1) ?: next }
         return next
     }
 

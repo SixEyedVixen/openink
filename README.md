@@ -61,13 +61,15 @@ is about 47 MB; AI models are separate, optional downloads.
   stays clear. A switch makes every highlight a straight line, exactly level or upright when nearly so
 - **Straight and steady lines**: keep the pen still at the end of a line and it turns straight. It shows
   its angle, and locks to every 45°. A slider evens out small shakes (off at first)
+- **Hold to draw shapes**: keep the pen still at the end of a rough circle, box, triangle, diamond, polygon or arrow and it
+  turns into a neat shape. Keep the pen down to size it; afterwards it can be changed like any other shape
 - **Insert space**: drag down to push everything below down, or up to close a gap, on pages and on the
   canvas. What no longer fits on a page goes to a new page right after it
 - **Shapes**: 34 of them in the shape tool's card: lines and arrows, flat shapes from triangle to heart, solids with their
   hidden edges dashed, sine, cosine, parabola and cubic curves, 2D and 3D axes, braces and speech bubbles. Curves, connected
   lines and polygons are drawn point by point: drag the first line, tap the next points, tap the last one again to finish.
   Any placed shape can be changed later: tap it and pull its dots (each ray of the axes, the ends, height and period of a
-  wave, the corners of a polygon, a rectangle's rounding), or change its colours, fill, line type and thickness. Dashed red
+  wave, the corners of a polygon, a rectangle's rounding), or change its colours, fill and its opacity, line type and thickness. Dashed red
   lines show when it lines up with something else, or is exactly as wide as high
 - **Text boxes typed right on the page**: draw a box and type (or write into it with the
   stylus), with fonts, any size, bold, italic, underline, strikethrough, alignment, colour and
@@ -244,7 +246,7 @@ is about 47 MB; AI models are separate, optional downloads.
   (MP3, WAV, FLAC, OGG, M4A). Sounds play during focus only and pause for breaks, for other apps'
   audio and when headphones are unplugged
 - **Links and graph**: link anything you pick with the lasso, or a text box, to a page or a place in this notebook, to
-  another notebook, or to a web or email address; a tap anywhere on it opens the link, with a way back, and holding it changes or removes the link. Links to pages and
+  another notebook, or to a web or email address; a tap anywhere on it opens the link, with a way back, and holding it changes or removes the link. Linked ink can have a blue border along it instead of a box around it. Links to pages and
   addresses also work in an exported PDF. The library's **Graph** page draws your notebooks and
   what connects them: your links, tags and the **key terms** notes share, found on the tablet
   without AI. Tap one to see its details beside the graph and follow its links, tags and terms from
@@ -257,8 +259,8 @@ is about 47 MB; AI models are separate, optional downloads.
   the list as text
 - **Night mode**: a moon button shows paper, ink and imported PDFs dark, on dark grey or pure black (Settings → Appearance).
   Colours that read well on dark paper stay exactly as you picked them, dark ones are lightened;
-  sticky notes, tables and other filled boxes keep their colour, dimmed. Dark PDF pages stay as they
-  are. Saved colours don't change
+  sticky notes, tables and other filled boxes keep their colour, dimmed. Pure black looks just like
+  a notebook with black paper. Dark PDF pages stay as they are. Saved colours don't change
 - **Reopens where you left off**: every notebook and canvas remembers its position, zoom and
   zoom lock on this tablet
 - **Finger taps**: tap the page with two fingers to undo and with three to redo, or give them another

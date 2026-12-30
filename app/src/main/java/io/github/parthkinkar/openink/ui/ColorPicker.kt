@@ -100,6 +100,13 @@ internal fun Color.inPalette(light: List<Color>, dark: List<Color>, palette: Lis
     return palette.getOrNull(i) ?: this
 }
 
+/** What each pen colour for light paper becomes on dark paper: the user's palettes first, then the app's own. Without alpha. */
+internal fun inksOnDark(light: List<Color>, dark: List<Color>): Map<Int, Int> {
+    fun pairs(a: List<Color>, b: List<Color>) = a.zip(b) { x, y -> (x.toArgb() and 0xFFFFFF) to (y.toArgb() and 0xFFFFFF) }
+    // A colour that's in both palettes stays as it is.
+    return (pairs(InkColors, InkColorsOnDark) + pairs(light, dark)).toMap() - dark.map { it.toArgb() and 0xFFFFFF }.toSet()
+}
+
 private val HueColors = listOf(
     Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta, Color.Red,
 )

@@ -286,6 +286,9 @@ data class TableElement(
     val cells: List<TableCell>,
     val headerRow: Boolean = true,
     val headerColumn: Boolean = false,
+    /** The header row is the last one, and the header column the one at the right (a flipped table). */
+    val headerBottom: Boolean = false,
+    val headerRight: Boolean = false,
     val borderWidth: Float = 1f,
     val borderArgb: Int = 0xFF5C6370.toInt(),
     val outerBorderWidth: Float = 1.5f,

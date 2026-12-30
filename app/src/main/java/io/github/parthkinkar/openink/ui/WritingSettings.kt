@@ -140,7 +140,7 @@ private fun PenEraserSettings(settings: AppSettings, repo: SettingsRepository, l
     SettingsGroup {
         SwitchRow("notebooks_pressure", lit, "Pressure", "The ballpoint pen draws thicker when pressed. Set how much on its card.", settings.penPressure, repo::setPenPressure)
         SettingsInsetRule()
-        SwitchRow("notebooks_hold_straight", lit, "Hold to straighten", "Keep the pen still at the end of a line and it turns straight, with its angle beside it.", settings.holdToStraighten, repo::setHoldToStraighten)
+        SwitchRow("notebooks_hold_straight", lit, "Hold to draw shapes", "Keep the pen still at the end: a line turns straight, and a rough circle, box, triangle or arrow turns neat.", settings.holdToStraighten, repo::setHoldToStraighten)
         SettingsInsetRule()
         SwitchRow("notebooks_scribble_erase", lit, "Scribble to erase", "Scribble over writing with the pen to erase it.", settings.scribbleToErase, repo::setScribbleToErase)
         SettingsInsetRule()
@@ -149,6 +149,8 @@ private fun PenEraserSettings(settings: AppSettings, repo: SettingsRepository, l
         SwitchRow("notebooks_eraser_grows", lit, "Eraser grows when moving fast", "For the Partial eraser. May lag on older tablets.", settings.eraserGrows, repo::setEraserGrows)
         SettingsInsetRule()
         SwitchRow("notebooks_tap_links", lit, "Open your links with one tap", "Tap anything you linked to go there. Hold it to change or remove the link. Off: a tap on the badge shows the link first.", settings.tapOpensLinks, repo::setTapOpensLinks)
+        SettingsInsetRule()
+        SwitchRow("notebooks_link_borders", lit, "Blue border along linked ink", "Links in your handwriting get a border that follows the letters, instead of a box around them.", settings.linkBorders, repo::setLinkBorders)
         SettingsInsetRule()
         SwitchRow("notebooks_pdf_links", lit, "Open PDF links with the pen", "Off: links open with a finger, or with the pen in View only.", settings.penOpensLinks, repo::setPenOpensLinks)
         // Only there once something was marked "Not a link".

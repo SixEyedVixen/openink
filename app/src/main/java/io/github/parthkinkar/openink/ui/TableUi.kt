@@ -317,8 +317,8 @@ internal fun TableBar(surface: InkSurfaceView, table: TableElement, onLasso: () 
         )
         TextCardButton(false, "Table text", TableLooks.of(table, null), fillLabel = "Table fill", onChange = { f, live -> changeText(surface, null, f, live) }, onSlideDone = { surface.endTablePreview(commit = true) }, context = true)
         ContextDivider()
-        ContextButton("Header row", selected = table.headerRow, onClick = { surface.updateSelectedTable { it.copy(headerRow = !it.headerRow) } }) { HeaderIcon(row = true, color = it) }
-        ContextButton("Header column", selected = table.headerColumn, onClick = { surface.updateSelectedTable { it.copy(headerColumn = !it.headerColumn) } }) { HeaderIcon(row = false, color = it) }
+        ContextButton("Header row", selected = table.headerRow, onClick = { surface.updateSelectedTable { it.copy(headerRow = !it.headerRow, headerBottom = false) } }) { HeaderIcon(row = true, color = it) }
+        ContextButton("Header column", selected = table.headerColumn, onClick = { surface.updateSelectedTable { it.copy(headerColumn = !it.headerColumn, headerRight = false) } }) { HeaderIcon(row = false, color = it) }
         ContextSymButton(Sym.GridOn, "Same size for every row and column") { surface.updateSelectedTable { Tables.distributeRows(Tables.distributeColumns(it)) } }
         ContextSymButton(Sym.SwapHoriz, "Same width for every column") { surface.updateSelectedTable { Tables.distributeColumns(it) } }
         ContextSymButton(Sym.SwapVert, "Same height for every row") { surface.updateSelectedTable { Tables.distributeRows(it) } }

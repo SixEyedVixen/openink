@@ -104,8 +104,8 @@ class FlipTest {
         assertEquals(t.rowHeights, h.rowHeights)
         val v = flip(t, false) as TableElement
         assertEquals("345012", text(v)); assertEquals(listOf(0.75f, 0.25f), v.rowHeights); assertEquals(t.rowKeys.reversed(), v.rowKeys)
-        assertEquals("a header stays first", "021354", text(flip(t.copy(headerColumn = true), true) as TableElement))
-        assertEquals("012345", text(flip(t.copy(headerRow = true), false) as TableElement))
+        assertEquals("a header goes along", "210543", text(flip(t.copy(headerColumn = true), true) as TableElement))
+        assertEquals("345012", text(flip(t.copy(headerRow = true), false) as TableElement))
         for (horizontal in listOf(true, false)) assertEquals("012345", text(flip(flip(t, horizontal), horizontal) as TableElement))
     }
 

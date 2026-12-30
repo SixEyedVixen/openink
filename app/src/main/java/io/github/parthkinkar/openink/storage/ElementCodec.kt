@@ -87,6 +87,7 @@ object ElementCodec {
                         }
                 }))
                 .put("headerRow", e.headerRow).put("headerColumn", e.headerColumn)
+                .apply { if (e.headerBottom) put("headerBottom", true); if (e.headerRight) put("headerRight", true) }
                 .put("border", e.borderWidth.toDouble()).put("borderColor", e.borderArgb).put("outer", e.outerBorderWidth.toDouble())
                 .put("fill", e.fillArgb ?: JSONObject.NULL).put("fontSize", e.fontSize.toDouble()).put("color", e.textArgb)
                 .put("font", e.font)
@@ -207,6 +208,7 @@ object ElementCodec {
                     id, cx, cy, w, h, rot, cols, rows,
                     cells = List(rows.size * cols.size) { cells.getOrElse(it) { TableCell() } },
                     headerRow = o.optBoolean("headerRow", true), headerColumn = o.optBoolean("headerColumn"),
+                    headerBottom = o.optBoolean("headerBottom"), headerRight = o.optBoolean("headerRight"),
                     borderWidth = o.optDouble("border", 1.0).toFloat(), borderArgb = o.optInt("borderColor", 0xFF5C6370.toInt()),
                     outerBorderWidth = o.optDouble("outer", 1.5).toFloat(),
                     fillArgb = if (o.isNull("fill")) null else o.optInt("fill"),

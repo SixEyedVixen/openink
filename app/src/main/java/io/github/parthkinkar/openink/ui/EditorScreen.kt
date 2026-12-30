@@ -1037,6 +1037,7 @@ fun EditorScreen(
     SideEffect {
         // A tap opens the link; with that switched off (Settings), it only offers to while writing. Holding always shows the card.
         surface.linkTapsAnywhere = settings.tapOpensLinks
+        surface.linkBorders = settings.linkBorders
         surface.onLinkMarkHold = { key, mark, x, y -> linkTap = LinkTap(key, mark, x, y) }
         surface.onLinkMarkTap = { key, mark, x, y -> if (viewOnly || tool == Tool.LASSO || settings.tapOpensLinks) tapLink(key, mark, x, y) else linkTap = LinkTap(key, mark, x, y) }
         surface.linkMarkName = { mark ->
@@ -1332,9 +1333,9 @@ fun EditorScreen(
 
     // Night mode darkens light paper only, so colour swatches follow the paper on screen too.
     val nightShown = viewportTick.let { nightMode && !surface.currentPaperDark() }
-    LaunchedEffect(surface, nightMode, settings.nightInvertPictures, settings.nightBlackPaper) {
+    LaunchedEffect(surface, nightMode, settings.nightInvertPictures, settings.nightBlackPaper, light, dark) {
         session.nightMode = nightMode
-        surface.setNight(nightMode, settings.nightInvertPictures, settings.nightBlackPaper)
+        surface.setNight(nightMode, settings.nightInvertPictures, settings.nightBlackPaper, inksOnDark(light, dark))
         viewportTick++ // what's being typed changes its colours too
     }
 
@@ -2212,8 +2213,8 @@ fun EditorScreen(
                 val p = surface.tablePlusScreen()
                 if (p != null) TablePlusMenu(
                     p[0], p[1],
-                    onRow = { tablePlusMenu = false; surface.updateSelectedTable { Tables.insertRow(it, it.rows) } },
-                    onColumn = { tablePlusMenu = false; surface.updateSelectedTable { Tables.insertColumn(it, it.cols) } },
+                    onRow = { tablePlusMenu = false; surface.updateSelectedTable { Tables.insertRow(it, Tables.endRow(it)) } },
+                    onColumn = { tablePlusMenu = false; surface.updateSelectedTable { Tables.insertColumn(it, Tables.endColumn(it)) } },
                     onDismiss = { tablePlusMenu = false },
                 )
             }

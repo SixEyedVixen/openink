@@ -266,9 +266,9 @@ object PagePainter {
         canvas.setMatrix(matrix)
         val visible = RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat())
         Matrix().also { matrix.invert(it) }.mapRect(visible)
-        NightMode.draw(canvas, night) {
-            canvas.drawColor(style.paperArgb)
-            drawPattern(canvas, style, visible, scale)
+        NightMode.drawPaper(canvas, night, style) { paper ->
+            canvas.drawColor(paper.paperArgb)
+            drawPattern(canvas, paper, visible, scale)
         }
         NightMode.drawElements(canvas, elements.filterNot { it is TapeElement }, night, invertPictures) { ElementPainter.draw(canvas, it, assets, regionToCanvas = matrix, inkRenderer = renderer) }
         val dim = TaskMarks.dimmer(elements)

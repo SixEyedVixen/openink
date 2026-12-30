@@ -13,7 +13,8 @@ import kotlin.math.sin
 /**
  * Flipping a selection (lasso → Flip). Ink, shapes and pictures become their mirror image; typed
  * things (text boxes, sticky notes, ticks, link badges) only move to the mirrored place, so they stay
- * readable. A table's columns (or rows) change places, and the ink in each cell is mirrored there.
+ * readable. A table's columns (or rows) change places, the header's too, and the ink in each cell is
+ * mirrored there.
  */
 internal object Flip {
 
@@ -44,20 +45,19 @@ internal object Flip {
         }
     }
 
-    /** [t] with its columns ([horizontal]) or rows the other way round. A header stays first. */
-    private fun table(t: TableElement, horizontal: Boolean): TableElement {
-        fun turned(count: Int, header: Boolean) = if (header) listOf(0) + (count - 1 downTo 1) else (count - 1 downTo 0).toList()
-        return if (horizontal) {
-            val order = turned(t.cols, t.headerColumn)
-            t.copy(
-                colWidths = order.map { t.colWidths[it] }, colIds = order.map { t.colKeys[it] }, rowIds = t.rowKeys,
-            ).withCellsOf(t, (0 until t.rows).toList(), order)
-        } else {
-            val order = turned(t.rows, t.headerRow)
-            t.copy(
-                rowHeights = order.map { t.rowHeights[it] }, rowIds = order.map { t.rowKeys[it] }, colIds = t.colKeys,
-            ).withCellsOf(t, order, (0 until t.cols).toList())
-        }
+    /** [t] with its columns ([horizontal]) or rows the other way round. A header comes to the other side. */
+    private fun table(t: TableElement, horizontal: Boolean): TableElement = if (horizontal) {
+        val order = (t.cols - 1 downTo 0).toList()
+        t.copy(
+            colWidths = order.map { t.colWidths[it] }, colIds = order.map { t.colKeys[it] }, rowIds = t.rowKeys,
+            headerRight = t.headerColumn && !t.headerRight,
+        ).withCellsOf(t, (0 until t.rows).toList(), order)
+    } else {
+        val order = (t.rows - 1 downTo 0).toList()
+        t.copy(
+            rowHeights = order.map { t.rowHeights[it] }, rowIds = order.map { t.rowKeys[it] }, colIds = t.colKeys,
+            headerBottom = t.headerRow && !t.headerBottom,
+        ).withCellsOf(t, order, (0 until t.cols).toList())
     }
 
     private fun TableElement.withCellsOf(t: TableElement, rows: List<Int>, cols: List<Int>): TableElement {

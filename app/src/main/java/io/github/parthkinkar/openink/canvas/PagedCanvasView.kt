@@ -1028,19 +1028,22 @@ class PagedCanvasView(context: Context) : InkSurfaceView(context) {
             val bg = state.page.pdf
             val pdf = pdfPages
             val night = nightMode && !paperDark(state.page)
-            NightMode.draw(canvas, night) {
-                PagePainter.drawPaper(canvas, style, background = if (bg != null && pdf != null) {
-                    { c -> pdf.draw(c, bg, style.width, style.height) }
+            NightMode.drawPaper(canvas, night, style) { shown ->
+                PagePainter.drawPaper(canvas, shown, background = if (bg != null && pdf != null) {
+                    // A PDF page is always turned dark by the filter.
+                    { c -> NightMode.draw(c, shown !== style) { pdf.draw(c, bg, style.width, style.height) } }
                 } else null)
             }
             state.page.source?.let { PagePainter.drawSource(canvas, it.number, night || paperDark(state.page)) }
             if (notesHidden) { canvas.restoreToCount(save); continue }
+            noteLinkBorders(listOf(state.elements to state.strokes))
             drawElements(canvas, state.elements, night, pageToScreen)
             val line = lineOn(state.page.id)
             if (state.strokes.isNotEmpty() || line != null) {
                 val dim = TaskMarks.dimmer(state.elements)
                 val strokes = state.strokes.filter { !isHidden(it) }
                 val shown = if (!night && dim == null) strokes else strokes.map { s -> (if (night) NightMode.ink(s) else s).let { dim?.invoke(it) ?: it } }
+                drawLinkBorders(canvas, strokes, night || paperDark(state.page), pageToScreen)
                 drawFinished(canvas, listOf(RegionInk(state.page.id, strokes, shown)), line, night, paperDark(state.page) != night, pageToScreen)
             }
             drawTapes(canvas, state.elements, night)
