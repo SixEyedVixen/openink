@@ -2,6 +2,7 @@ package io.github.parthkinkar.openink.canvas
 
 import io.github.parthkinkar.openink.model.ShapeElement
 import io.github.parthkinkar.openink.model.ShapeKind
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -114,30 +115,92 @@ data class ShapeStyle(
     }
 }
 
-/** The style of every kind of shape: its own once it was changed, [usual] until then. */
-data class ShapeStyles(val usual: ShapeStyle = ShapeStyle(), private val own: Map<ShapeKind, ShapeStyle> = emptyMap()) {
-    fun of(kind: ShapeKind): ShapeStyle = own[kind] ?: usual
+/** Which kinds of shapes are drawn like the last one of their kind, with its colours, fill and opacity. */
+enum class ShapeMemory(val label: String) { OFF("Off"), PINNED("Pinned"), ALL("All") }
 
-    /** The [kind]'s style went from [from] to [to]: only what differs is taken over, only by that kind. */
-    fun changed(kind: ShapeKind, from: ShapeStyle, to: ShapeStyle): ShapeStyles {
-        val new = of(kind).changed(from, to)
-        return if (new == of(kind)) this else copy(own = own + (kind to new))
+/**
+ * What new shapes look like. One line (colour, width, type) is for all kinds, like a pen's; how round a
+ * rectangle is and where axes cross belong to their kind. A fill and an opacity are for one shape only,
+ * unless [memory] lets a kind keep them ([remembers]): that one then has a look all of its own.
+ */
+data class ShapeStyles(
+    val usual: ShapeStyle = ShapeStyle(), private val own: Map<ShapeKind, ShapeStyle> = emptyMap(),
+    val memory: ShapeMemory = ShapeMemory.OFF,
+    /** The kinds on the shape tool's bar, in the user's order. */
+    val pins: List<ShapeKind> = emptyList(),
+    private val nextFill: Int? = null, private val nextAlpha: Int = 255,
+) {
+    fun remembers(kind: ShapeKind) = memory == ShapeMemory.ALL || memory == ShapeMemory.PINNED && kind in pins
+
+    /** The look of the next [kind]. */
+    fun of(kind: ShapeKind): ShapeStyle {
+        val its = own[kind] ?: usual
+        if (remembers(kind)) return its
+        return usual.copy(
+            strokeArgb = opaque(usual.strokeArgb) and 0xFFFFFF or (nextAlpha shl 24), fillArgb = nextFill,
+            cornerRadius = its.cornerRadius, origin = its.origin, allRays = its.allRays,
+        )
     }
 
-    /** A placed shape was given another look: the next ones of its kind get that too. Not from a shape drawn with the pen. */
-    fun learned(old: ShapeElement, new: ShapeElement): ShapeStyles =
-        if (new.byPen || new.shape != old.shape) this else changed(new.shape, ShapeStyle.of(old), ShapeStyle.of(new))
+    /** What the bar and the settings show while [e] is being changed: its own look, unless new ones of its kind follow it anyway. */
+    fun shown(e: ShapeElement): ShapeStyle = if (remembers(e.shape)) of(e.shape) else ShapeStyle.of(e).let { s ->
+        val its = of(e.shape)
+        s.copy(cornerRadius = if (e.shape == ShapeKind.RECTANGLE) s.cornerRadius else its.cornerRadius, origin = its.origin, allRays = its.allRays)
+    }
 
-    fun toJson(): JSONObject = JSONObject().put("usual", usual.toJson())
+    /**
+     * The [kind]'s style went from [from] to [to]: only what differs is taken over, only by that kind if
+     * it [remembers]. [placed] = it was changed for a shape on the page, so its fill and opacity are for that one.
+     */
+    fun changed(kind: ShapeKind, from: ShapeStyle, to: ShapeStyle, placed: Boolean = false): ShapeStyles {
+        if (remembers(kind)) {
+            val new = of(kind).changed(from, to)
+            return if (new == of(kind)) this else copy(own = own + (kind to new))
+        }
+        val its = own[kind] ?: usual
+        val formed = its.copy(
+            cornerRadius = if (from.cornerRadius != to.cornerRadius) to.cornerRadius else its.cornerRadius,
+            origin = if (from.origin != to.origin) to.origin else its.origin,
+            allRays = if (from.allRays != to.allRays) to.allRays else its.allRays,
+        )
+        return copy(
+            usual = usual.copy(
+                strokeArgb = if (opaque(from.strokeArgb) != opaque(to.strokeArgb)) opaque(to.strokeArgb) else usual.strokeArgb,
+                strokeWidth = if (from.strokeWidth != to.strokeWidth) to.strokeWidth else usual.strokeWidth,
+                lineStyle = if (from.lineStyle != to.lineStyle) to.lineStyle else usual.lineStyle,
+            ),
+            own = if (formed == its) own else own + (kind to formed),
+            nextFill = if (placed || from.fillArgb == to.fillArgb) nextFill else to.fillArgb,
+            nextAlpha = if (placed || from.strokeArgb ushr 24 == to.strokeArgb ushr 24) nextAlpha else to.strokeArgb ushr 24,
+        )
+    }
+
+    /** A [kind] was drawn: the fill and the opacity chosen for it aren't for the one after it. */
+    fun drawn(kind: ShapeKind): ShapeStyles = if (remembers(kind)) this else copy(nextFill = null, nextAlpha = 255)
+
+    /** A placed shape was given another look: the next ones of its kind get that too if it [remembers]. Not from a shape drawn with the pen. */
+    fun learned(old: ShapeElement, new: ShapeElement): ShapeStyles =
+        if (new.byPen || new.shape != old.shape || !remembers(new.shape)) this else changed(new.shape, ShapeStyle.of(old), ShapeStyle.of(new))
+
+    fun toJson(): JSONObject = JSONObject().put("usual", usual.toJson()).put("memory", memory.name)
         .put("kinds", JSONObject().apply { own.forEach { (kind, s) -> put(kind.name, s.toJson()) } })
+        .put("pins", JSONArray(pins.map { it.name }))
 
     companion object {
-        /** What was saved; [usual] = the look all shapes shared before each kind had its own. */
-        fun read(o: JSONObject?, usual: ShapeStyle): ShapeStyles {
-            if (o == null) return ShapeStyles(usual)
+        /** The same colour, not see-through. */
+        fun opaque(argb: Int) = argb or 0xFF000000.toInt()
+
+        /** What was saved; [usual] = the look all shapes shared before, [pins] = the kinds on the bar until the user chose them. */
+        fun read(o: JSONObject?, usual: ShapeStyle, pins: List<ShapeKind> = emptyList()): ShapeStyles {
+            if (o == null) return ShapeStyles(usual, pins = pins)
             val base = o.optJSONObject("usual")?.let { ShapeStyle.read(it, usual) } ?: usual
-            val kinds = o.optJSONObject("kinds") ?: return ShapeStyles(base)
-            return ShapeStyles(base, ShapeKind.entries.mapNotNull { k -> kinds.optJSONObject(k.name)?.let { k to ShapeStyle.read(it, base) } }.toMap())
+            val kinds = o.optJSONObject("kinds")
+            return ShapeStyles(
+                base, ShapeKind.entries.mapNotNull { k -> kinds?.optJSONObject(k.name)?.let { k to ShapeStyle.read(it, base) } }.toMap(),
+                ShapeMemory.entries.firstOrNull { it.name == o.optString("memory") } ?: ShapeMemory.OFF,
+                o.optJSONArray("pins")?.let { a -> List(a.length()) { a.optString(it) } }?.mapNotNull { n -> ShapeKind.entries.firstOrNull { it.name == n } }
+                    ?.distinct()?.takeIf { it.isNotEmpty() } ?: pins,
+            )
         }
     }
 }

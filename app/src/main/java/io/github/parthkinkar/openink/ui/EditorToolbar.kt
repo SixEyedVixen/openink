@@ -589,6 +589,8 @@ internal class ToolbarState(
     val lassoFilter: TargetFilter, val onLassoFilter: (TargetFilter) -> Unit,
     /** The lasso picks everything it touches. */
     val lassoTouch: Boolean, val onLassoTouch: (Boolean) -> Unit,
+    /** The lasso picks up locked things too. */
+    val lassoLocked: Boolean, val onLassoLocked: (Boolean) -> Unit,
     /** The lasso's next loop takes a picture. */
     val shotMode: Boolean, val onShotMode: (Boolean) -> Unit,
     /** Two quick taps on a tool ([onToolSettings]) open its settings card; [settingsFor] is the tool until the card is there. */
@@ -1015,6 +1017,7 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
                     BarDivider(vertical)
                     BarSymChoice(Sym.TouchApp, "Select on touch", lassoTouch, { onLassoTouch(!lassoTouch) })
                     BarSymChoice(Sym.Screenshot, "Screenshot", shotMode, { onShotMode(!shotMode) })
+                    BarSymChoice(Sym.Lock, "Lock: pick up locked things too", lassoLocked, { onLassoLocked(!lassoLocked) })
                     BarDivider(vertical)
                     BarPill(if (vertical) null else "Paste", Sym.ContentPaste, "Paste", enabled = canPaste, onClick = onPaste)
                     BarDivider(vertical)
@@ -1029,7 +1032,7 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
                                 }
                             } else {
                                 ToolSettingsPopup("Lasso select", Sym.LassoSelect, vertical, onDismiss = { card = false }, near = near) {
-                                    LassoCardContent(selectMode, onSelectMode, lassoTouch, onLassoTouch, lassoFilter, onLassoFilter, canPaste, onPaste = { card = false; onPaste() }, onOpenClipboard = { history = true })
+                                    LassoCardContent(selectMode, onSelectMode, lassoTouch, onLassoTouch, lassoLocked, onLassoLocked, lassoFilter, onLassoFilter, canPaste, onPaste = { card = false; onPaste() }, onOpenClipboard = { history = true })
                                 }
                             }
                         }

@@ -3,6 +3,7 @@ package io.github.parthkinkar.openink
 import io.github.parthkinkar.openink.canvas.LineStyle
 import io.github.parthkinkar.openink.canvas.ShapeHandles
 import io.github.parthkinkar.openink.canvas.ShapeOutlines
+import io.github.parthkinkar.openink.canvas.ShapeMemory
 import io.github.parthkinkar.openink.canvas.ShapeStyle
 import io.github.parthkinkar.openink.canvas.ShapeStyles
 import io.github.parthkinkar.openink.model.ShapeKind
@@ -24,7 +25,9 @@ class ShapeStyleTest {
     /** What the settings do: from the look now to another. */
     private fun ShapeStyles.set(kind: ShapeKind, change: (ShapeStyle) -> ShapeStyle) = changed(kind, of(kind), change(of(kind)))
 
-    private val set = ShapeStyles()
+    private val all = ShapeStyles(memory = ShapeMemory.ALL)
+
+    private val set = all
         .set(ShapeKind.RECTANGLE) { it.copy(strokeArgb = white, fillArgb = teal20, cornerRadius = 12f) }
         .set(ShapeKind.AXES_2D) { it.copy(strokeArgb = blue, strokeWidth = 10f, origin = 0.2f) }
 
@@ -51,11 +54,56 @@ class ShapeStyleTest {
 
     @Test fun restylingAPlacedShapeIsRemembered() {
         val e = ShapeStyle().shape(ShapeKind.ELLIPSE, "e", 0f, 0f, 60f, 60f)
-        val after = ShapeStyles().learned(e, e.copy(fillArgb = teal20, lineStyle = "DOTTED"))
+        val after = all.learned(e, e.copy(fillArgb = teal20, lineStyle = "DOTTED"))
         assertEquals(teal20, after.of(ShapeKind.ELLIPSE).fillArgb); assertEquals(LineStyle.DOTTED, after.of(ShapeKind.ELLIPSE).lineStyle)
         assertEquals(ShapeStyle(), after.of(ShapeKind.RECTANGLE))
         val pen = e.copy(byPen = true)
-        assertEquals("not from one drawn with the pen", ShapeStyles(), ShapeStyles().learned(pen, pen.copy(fillArgb = teal20)))
+        assertEquals("not from one drawn with the pen", all, all.learned(pen, pen.copy(fillArgb = teal20)))
+    }
+
+    @Test fun nothingIsRememberedUnlessAskedTo() {
+        assertEquals(ShapeMemory.OFF, ShapeStyles().memory)
+        val e = ShapeStyle().shape(ShapeKind.RECTANGLE, "e", 0f, 0f, 60f, 60f)
+        assertEquals("a placed shape doesn't change the next ones", ShapeStyles(), ShapeStyles().learned(e, e.copy(fillArgb = teal20, strokeArgb = blue)))
+        // Chosen before drawing: for the next shape, whichever kind that is, and then gone.
+        val chosen = ShapeStyles().set(ShapeKind.RECTANGLE) { it.copy(fillArgb = teal20, strokeArgb = 0x801C7ED6.toInt()) }
+        assertEquals(teal20, chosen.of(ShapeKind.RECTANGLE).fillArgb); assertEquals(teal20, chosen.of(ShapeKind.ELLIPSE).fillArgb)
+        assertEquals(0x801C7ED6.toInt(), chosen.of(ShapeKind.RECTANGLE).strokeArgb)
+        val after = chosen.drawn(ShapeKind.RECTANGLE)
+        assertNull(after.of(ShapeKind.RECTANGLE).fillArgb); assertNull(after.of(ShapeKind.ELLIPSE).fillArgb)
+        assertEquals("the line stays as chosen, like a pen's, but not see-through", blue, after.of(ShapeKind.STAR).strokeArgb)
+        assertEquals("nor after a restart", after, ShapeStyles.read(JSONObject(chosen.toJson().toString()), ShapeStyle()))
+    }
+
+    @Test fun changingAPlacedShapeIsForThatOne() {
+        val e = ShapeStyle(strokeArgb = white, fillArgb = teal20).shape(ShapeKind.RECTANGLE, "e", 0f, 0f, 60f, 60f)
+        val styles = ShapeStyles()
+        val shown = styles.shown(e)
+        assertEquals("the bar shows the shape's own look", white, shown.strokeArgb); assertEquals(teal20, shown.fillArgb)
+        val bare = styles.changed(ShapeKind.RECTANGLE, shown, shown.copy(fillArgb = null), placed = true)
+        assertEquals("its fill can be taken away", styles, bare)
+        assertNull(shown.copy(fillArgb = null).restyled(e, shown).fillArgb)
+        val pale = styles.changed(ShapeKind.RECTANGLE, shown, shown.copy(strokeArgb = 0x40FFFFFF, fillArgb = blue), placed = true)
+        assertEquals("neither the opacity nor the fill is for the next one", styles, pale)
+        val thick = styles.changed(ShapeKind.RECTANGLE, shown, shown.copy(strokeWidth = 9f), placed = true)
+        assertEquals("a line width picked on the bar is", 9f, thick.of(ShapeKind.LINE).strokeWidth, 0f)
+    }
+
+    @Test fun onlyPinnedShapesRemember() {
+        val some = ShapeStyles(memory = ShapeMemory.PINNED, pins = listOf(ShapeKind.RECTANGLE))
+            .set(ShapeKind.RECTANGLE) { it.copy(strokeArgb = blue, fillArgb = teal20) }.drawn(ShapeKind.RECTANGLE)
+        assertEquals(teal20, some.of(ShapeKind.RECTANGLE).fillArgb); assertEquals(blue, some.of(ShapeKind.RECTANGLE).strokeArgb)
+        assertEquals("the others don't", ShapeStyle(), some.of(ShapeKind.ELLIPSE))
+        assertNull(some.set(ShapeKind.ELLIPSE) { it.copy(fillArgb = teal20) }.drawn(ShapeKind.ELLIPSE).of(ShapeKind.ELLIPSE).fillArgb)
+        assertNull("taken off the bar", some.copy(pins = listOf(ShapeKind.LINE)).of(ShapeKind.RECTANGLE).fillArgb)
+        assertEquals(some, ShapeStyles.read(JSONObject(some.toJson().toString()), ShapeStyle()))
+        assertEquals("switched off and on again", some, some.copy(memory = ShapeMemory.OFF).copy(memory = ShapeMemory.PINNED))
+    }
+
+    @Test fun roundingAndAxesBelongToTheirKind() {
+        val s = ShapeStyles().set(ShapeKind.RECTANGLE) { it.copy(cornerRadius = 12f) }.set(ShapeKind.AXES_2D) { it.copy(origin = 0.2f, allRays = false) }.drawn(ShapeKind.RECTANGLE)
+        assertEquals(12f, s.of(ShapeKind.RECTANGLE).cornerRadius, 0f); assertEquals(0.2f, s.of(ShapeKind.AXES_2D).origin, 0f)
+        assertEquals(false, s.of(ShapeKind.AXES_2D).allRays); assertEquals(ShapeStyle(), s.of(ShapeKind.ELLIPSE))
     }
 
     @Test fun onlyShapesWithAnInsideAreFilled() {

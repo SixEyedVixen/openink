@@ -75,8 +75,8 @@ is about 47 MB; AI models are separate, optional downloads.
   wave, the corners of a polygon, a rectangle's rounding), or change its colours, fill and its opacity, line type and thickness. Dashed red
   lines show when it lines up with something else, or is exactly as wide as high
 - **Your own shape bar**: pin the shapes you use most, and hold and drag them, or the colours beside them, to
-  rearrange. Every kind of shape remembers its own colours, fill, opacity, line type, thickness and rounding, so the next
-  one is drawn that way at once
+  rearrange. If you like, the shapes on the bar, or all of them, remember their own colours, fill and opacity, so the next
+  one is drawn that way at once (off at first)
 - **Colour picker** for ink, shapes and tables: a grid, a spectrum or palettes, hex and RGB values, the last colours you
   picked and a dropper that takes one from the page. Lines and fills of shapes and tables also have an opacity
 - **Text boxes typed right on the page**: draw a box and type (or write into it with the
@@ -84,7 +84,7 @@ is about 47 MB; AI models are separate, optional downloads.
   background
 - **Lasso** (freehand or rectangle; with **Select on touch** it picks everything it so much as touches): move, resize, rotate (with a live slider), flip horizontally or
   vertically (typed text stays readable), duplicate, recolour, change thickness, pen or line style
-  (dashed, dotted), line up, bring to front or back, lock, copy, cut, paste, delete. It can pick only some kinds of things, such as only handwriting. A short bar beside what you picked, with similar actions grouped in small menus
+  (dashed, dotted), line up, bring to front or back, lock (the lasso then passes it by, unless **Lock** in its bar is on), copy, cut, paste, delete. It can pick only some kinds of things, such as only handwriting. A short bar beside what you picked, with similar actions grouped in small menus
 - **Screenshot**: draw around any part of a page, or pick something first, and copy or share it as a picture, with the
   paper or on a transparent background
 - **Tidy up handwriting**: lasso your writing and pick Writing → Tidy up. Sloping lines become level, words get

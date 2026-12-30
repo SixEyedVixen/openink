@@ -272,6 +272,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     var lassoFilter = TargetFilter.LASSO_DEFAULT
     /** The lasso picks everything it touches, not only what's inside it ([LassoTouch]). */
     var lassoTouch = false
+    /** The lasso picks up locked things too, to unlock them. Otherwise it's as if they weren't there. */
+    var lassoLocked = false
     /** The corners of a selection keep it as wide for its height as it is; the same for a shape's frame. */
     var keepAspect = true
     var keepShapeAspect = false
@@ -4803,6 +4805,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             // The loop in the region's own coordinates.
             if (lassoTouch) for (i in 0 until n) { xs[i] = lassoXs[i] - region.originX; ys[i] = lassoYs[i] - region.originY }
             for (element in region.elements) {
+                if (element.locked && !lassoLocked) continue
                 // An object is picked when its centre and at least 2 corners are inside the loop.
                 val c = ElementGeometry.corners(element, region.originX, region.originY)
                 var inside = 0
@@ -4811,6 +4814,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                 if ((centerInside && inside >= 2) || (lassoTouch && !isHidden(element) && LassoTouch.touches(element, xs, ys, n))) { if (filter.allows(element)) picked += Selected(region.key, element = element) else leftOut = true }
             }
             for (stroke in region.strokes) {
+                if (InkMarks.isLocked(stroke) && !lassoLocked) continue
                 if (!SelectionMath.bounds(stroke, region.originX, region.originY, r)) continue
                 if (r.right < minX || r.left > maxX || r.bottom < minY || r.top > maxY) continue
                 if (SelectionMath.strokeInside(stroke, region.originX, region.originY, lassoXs, lassoYs, n) || (lassoTouch && LassoTouch.touches(stroke, xs, ys, n))) {
@@ -4828,11 +4832,9 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             redraw()
             onSelectionChanged()
         } else {
-            // Locked things only when there's nothing else, to unlock them.
-            val free = picked.filterNot(::isLocked).ifEmpty { picked }
-            val only = free.singleOrNull()
+            val only = picked.singleOrNull()
             if (only?.element is ShapeElement) { editShape(only.key, only.element.id); return }
-            setSelection(free)
+            setSelection(picked)
             loopArea = loop
         }
     }
@@ -6398,19 +6400,11 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             onLinkMarkHold(key, mark, longPressX, longPressY)
             return@Runnable
         }
-        // A link: its card, to change or remove it. View-only: holding selects text, as anywhere.
-        if (!viewOnly) (linkMarkAt(longPressX, longPressY) ?: if (linksOpenAnywhere()) linkedAt(longPressX, longPressY) else null)?.let { (key, mark) ->
-            endPull(release = false)
-            resetPointer()
-            clearTextSelection()
-            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            onLinkMarkHold(key, mark, longPressX, longPressY)
-            return@Runnable
-        }
         // A picture or sticky note under the finger is selected (easier than the lasso).
         if (!viewOnly) {
-            val hit = elementAt<io.github.parthkinkar.openink.model.ImageElement>(x, y)
-                ?: elementAt<StickyElement>(x, y)
+            fun takes(e: Element) = tool != Tool.LASSO || lassoTakes(e)
+            val hit = elementAt<io.github.parthkinkar.openink.model.ImageElement>(x, y, ::takes)
+                ?: elementAt<StickyElement>(x, y, ::takes)
             if (hit != null) {
                 endPull(release = false)
                 resetPointer()
@@ -7129,6 +7123,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     var shapeStyle = ShapeStyle()
     /** A new shape shows its dots and its bar at once. */
     var editNewShapes = true
+    /** A new shape was drawn with [shapeStyle]. */
+    var onShapeDrawn: (ShapeKind) -> Unit = {}
     /** A placed shape was given another look (from, to), for the next ones of its kind. */
     var onShapeStyled: (ShapeElement, ShapeElement) -> Unit = { _, _ -> }
 
@@ -7196,6 +7192,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             val to = regionForNewStroke(shape.cx, shape.cy) ?: return redraw()
             growing = Growing(to.key, shape.id)
             addObject(shape)
+            onShapeDrawn(shape.shape)
             return
         }
         if (onEndPoint(growingPoints(old))) { stopGrowing(); if (editNewShapes) editShape(g.key, g.id); return }
@@ -7359,11 +7356,13 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         onShapeEditChanged()
     }
 
+    private fun lassoTakes(e: Element) = lassoLocked || !e.locked
+
     /** The topmost shape a touch at these document points is on: its lines, or anywhere on a filled one. */
     private fun shapeAt(ax: Float, ay: Float, bx: Float = ax, by: Float = ay): Pair<String, ShapeElement>? {
         val reach = SHAPE_TOUCH_DP * density / scale
         for (region in regionsIn(minOf(ax, bx) - reach, minOf(ay, by) - reach, maxOf(ax, bx) + reach, maxOf(ay, by) + reach)) {
-            for (e in region.elements.asReversed()) if (e is ShapeElement && (tool != Tool.LASSO || lassoFilter.allows(e)) && onShape(e, ax - region.originX, ay - region.originY, bx - region.originX, by - region.originY, reach)) return region.key to e
+            for (e in region.elements.asReversed()) if (e is ShapeElement && (tool != Tool.LASSO || lassoFilter.allows(e) && lassoTakes(e)) && onShape(e, ax - region.originX, ay - region.originY, bx - region.originX, by - region.originY, reach)) return region.key to e
         }
         return null
     }
@@ -7770,6 +7769,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                 addObject(shape)
                 // Its dots are there right away; drawing the next one puts them away.
                 if (editNewShapes) regionForNewStroke(shape.cx, shape.cy)?.let { editShape(it.key, shape.id) }
+                onShapeDrawn(shape.shape)
             }
             shape != null -> addElement(shape)
             else -> redraw()
@@ -7919,10 +7919,10 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     private fun textBoxAt(docX: Float, docY: Float): Pair<String, TextElement>? = elementAt<TextElement>(docX, docY)
 
     /** The topmost object of kind [T] under a document point, with its region key. */
-    private inline fun <reified T : Element> elementAt(docX: Float, docY: Float): Pair<String, T>? {
+    private inline fun <reified T : Element> elementAt(docX: Float, docY: Float, takes: (T) -> Boolean = { true }): Pair<String, T>? {
         for (region in regionsIn(docX - 1, docY - 1, docX + 1, docY + 1)) {
             for (e in region.elements.asReversed()) {
-                if (e !is T) continue
+                if (e !is T || !takes(e)) continue
                 val a = Math.toRadians(-e.rotation.toDouble())
                 val px = docX - region.originX - e.cx
                 val py = docY - region.originY - e.cy

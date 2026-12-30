@@ -162,6 +162,7 @@ private object ToolMemory {
     var eraserFilter = TargetFilter.ERASER_START
     var lassoFilter = TargetFilter.LASSO_DEFAULT
     var lassoTouch = false
+    var lassoLocked = false
     /** Resizing keeps the proportions: of a selection, and of a shape by its frame. */
     var keepAspect = true
     var shapeAspect = false
@@ -175,8 +176,7 @@ private object ToolMemory {
     var shapeKind = ShapeKind.LINE
     var lineStyle = LineStyle.SOLID
     /** Shapes: the look of every kind, the kinds and line colours on the bar, and whether a new one can be changed at once. */
-    var shapeStyles = ShapeStyles()
-    var shapePins = QuickShapes
+    var shapeStyles = ShapeStyles(pins = QuickShapes)
     var shapeColours = InkColors.take(SHAPE_COLOURS).map { it.toArgb() }
     var shapeEditNew = true
     var penType = PenType.BALLPOINT
@@ -227,6 +227,7 @@ private object ToolMemory {
         eraserFilter = TargetFilter.savedEraser(filter("eraserFilter", TargetFilter.ERASER_DEFAULT), inkOnlyKnown = o.optBoolean("eraserInkOnly"))
         lassoFilter = filter("lassoFilter", lassoFilter) ?: lassoFilter
         lassoTouch = o.optBoolean("lassoTouch", lassoTouch)
+        lassoLocked = o.optBoolean("lassoLocked", lassoLocked)
         keepAspect = o.optBoolean("keepAspect", keepAspect)
         shapeAspect = o.optBoolean("shapeAspect", shapeAspect)
         shotBackground = o.optBoolean("shotBackground", shotBackground)
@@ -243,9 +244,8 @@ private object ToolMemory {
         // Before every kind had its own look they shared one, partly kept with the pens'.
         shapeStyles = ShapeStyles.read(o.optJSONObject("shapeStyles"), ShapeStyle(
             colors.getValue(WidthKind.SHAPE).toArgb(), widths.getValue(WidthKind.SHAPE).current, pick("shapeLineStyle", LineStyle.entries.toTypedArray(), LineStyle.SOLID),
-        ))
-        o.optJSONArray("shapePins")?.let { a -> List(a.length()) { a.optString(it) } }?.mapNotNull { n -> ShapeKind.entries.firstOrNull { it.name == n } }
-            ?.distinct()?.take(MAX_PINS)?.takeIf { it.isNotEmpty() }?.let { shapePins = it }
+        ), QuickShapes)
+        shapeStyles = shapeStyles.copy(pins = shapeStyles.pins.take(MAX_PINS))
         o.optJSONArray("shapeColours")?.takeIf { it.length() == SHAPE_COLOURS }?.let { a -> shapeColours = List(a.length()) { a.optInt(it) } }
         shapeEditNew = o.optBoolean("shapeEditNew", shapeEditNew)
         penType = pick("penType", PenType.entries.toTypedArray(), penType)
@@ -333,12 +333,12 @@ private object ToolMemory {
             }
         })
         .put("eraserMode", eraserMode.name).put("eraserSize", eraserSize.name)
-        .put("eraserFilter", JSONObject(eraserFilter.toMap())).put("eraserInkOnly", true).put("lassoFilter", JSONObject(lassoFilter.toMap())).put("lassoTouch", lassoTouch)
+        .put("eraserFilter", JSONObject(eraserFilter.toMap())).put("eraserInkOnly", true).put("lassoFilter", JSONObject(lassoFilter.toMap())).put("lassoTouch", lassoTouch).put("lassoLocked", lassoLocked)
         .put("keepAspect", keepAspect).put("shapeAspect", shapeAspect).put("shotBackground", shotBackground)
         .put("stylusOnly", stylusOnly).put("penSeen", penSeen).put("selectMode", selectMode.name)
         .put("tapeColor", tape.color).put("tapeThickness", tape.thickness.toDouble()).put("tapePattern", tape.pattern.name)
         .put("shapeKind", shapeKind.name).put("lineStyle", lineStyle.name).put("optionsOpen", optionsOpen)
-        .put("shapeStyles", shapeStyles.toJson()).put("shapePins", JSONArray(shapePins.map { it.name }))
+        .put("shapeStyles", shapeStyles.toJson())
         .put("shapeColours", JSONArray(shapeColours)).put("shapeEditNew", shapeEditNew)
         .put("penType", penType.name).put("nibAngle", nibAngle)
         .put("penPressures", JSONObject().apply { penPressures.forEach { (pen, level) -> put(pen.name, level) } })
@@ -385,6 +385,7 @@ class EditorTools(saved: String) {
     var eraserFilter by mutableStateOf(ToolMemory.eraserFilter)
     var lassoFilter by mutableStateOf(ToolMemory.lassoFilter)
     var lassoTouch by mutableStateOf(ToolMemory.lassoTouch)
+    var lassoLocked by mutableStateOf(ToolMemory.lassoLocked)
     var keepAspect by mutableStateOf(ToolMemory.keepAspect)
     var shapeAspect by mutableStateOf(ToolMemory.shapeAspect)
     var shotBackground by mutableStateOf(ToolMemory.shotBackground)
@@ -400,7 +401,6 @@ class EditorTools(saved: String) {
     var shapeKind by mutableStateOf(ToolMemory.shapeKind)
     var lineStyle by mutableStateOf(ToolMemory.lineStyle)
     var shapeStyles by mutableStateOf(ToolMemory.shapeStyles)
-    var shapePins by mutableStateOf(ToolMemory.shapePins)
     var shapeColours by mutableStateOf(ToolMemory.shapeColours)
     var shapeEditNew by mutableStateOf(ToolMemory.shapeEditNew)
     var penType by mutableStateOf(ToolMemory.penType)
@@ -919,6 +919,7 @@ fun EditorScreen(
         surface.onTableSelectionChanged = { tableTick++ }
         surface.onShapeEditChanged = { shapeTick++ }
         surface.onShapeStyled = { old, new -> shapeStyles = shapeStyles.learned(old, new) }
+        surface.onShapeDrawn = { kind -> shapeStyles = shapeStyles.drawn(kind) }
         surface.onTableCreate = { l, t, w, h -> createTable(l, t, w, h) }
         surface.onTableCellTap = { key, t, r, c ->
             commitTableTyping()
@@ -1334,19 +1335,26 @@ fun EditorScreen(
     val shapeStyle = shapeStyles.of(shapeKind).let { it.copy(strokeArgb = onPaper(it.strokeArgb)) }
     // A shape of that kind being changed follows the bar and the card: shown at once, and kept as
     // one step to undo when nothing more changes for a moment.
-    var restyledFrom by remember { mutableStateOf<ShapeStyle?>(null) }
+    val placedShape = shapeTick.let { surface.editedShape()?.second?.takeIf { it.shape == shapeKind && !it.locked } }
+    var restyledFrom by remember(placedShape?.id) { mutableStateOf<ShapeStyle?>(null) }
+    var restyledTo by remember(placedShape?.id) { mutableStateOf<ShapeStyle?>(null) }
     var restyleTick by remember { mutableIntStateOf(0) }
+    /** What the bar and the card show: the shape being changed, or the next one. */
+    fun shownShapeStyle(): ShapeStyle = placedShape?.let { restyledTo ?: shapeStyles.shown(it) }.let { it ?: shapeStyles.of(shapeKind) }
+        .let { it.copy(strokeArgb = onPaper(it.strokeArgb)) }
     LaunchedEffect(restyleTick) {
         if (restyleTick == 0) return@LaunchedEffect
         delay(RESTYLE_PAUSE_MS)
-        restyledFrom = null
         surface.endShapePreview(commit = true)
+        restyledFrom = null
+        restyledTo = null
     }
     fun setShapeStyle(new: ShapeStyle) {
-        val old = shapeStyles.of(shapeKind).let { it.copy(strokeArgb = onPaper(it.strokeArgb)) }
+        val old = shownShapeStyle()
         if (new == old) return
-        shapeStyles = shapeStyles.changed(shapeKind, old, new)
-        if (surface.editedShape()?.second?.shape != shapeKind) return
+        shapeStyles = shapeStyles.changed(shapeKind, old, new, placed = placedShape != null)
+        if (placedShape == null) return
+        restyledTo = new
         val from = restyledFrom ?: old.also { restyledFrom = it }
         surface.previewEditedShape { new.restyled(it, from) }
         restyleTick++
@@ -1363,7 +1371,7 @@ fun EditorScreen(
         ToolMemory.elementsPack = tools.elementsPack
         app.settings.saveToolChoices(ToolMemory.toJson())
     }
-    LaunchedEffect(surface, active, tool, colors, paneColors, settings.penPressure, widths, eraserMode, eraserSize, eraserFilter, lassoFilter, lassoTouch, tools.keepAspect, tools.shapeAspect, tools.shotBackground, tools.shotMode, settings.eraserGrows, stylusOnly, selectMode, viewOnly, shapeKind, lineStyle, shapeStyles, shapeStyle, tools.shapePins, tools.shapeColours, tools.shapeEditNew, penType, nibAngle, penPressures, favouritePens, textStyle, textColor, optionsOpen, laser, sticky, ruler, tableStyle, tape) {
+    LaunchedEffect(surface, active, tool, colors, paneColors, settings.penPressure, widths, eraserMode, eraserSize, eraserFilter, lassoFilter, lassoTouch, tools.lassoLocked, tools.keepAspect, tools.shapeAspect, tools.shotBackground, tools.shotMode, settings.eraserGrows, stylusOnly, selectMode, viewOnly, shapeKind, lineStyle, shapeStyles, shapeStyle, tools.shapeColours, tools.shapeEditNew, penType, nibAngle, penPressures, favouritePens, textStyle, textColor, optionsOpen, laser, sticky, ruler, tableStyle, tape) {
         if (active) {
             ToolMemory.colors = colors
             ToolMemory.widths = widths
@@ -1372,6 +1380,7 @@ fun EditorScreen(
             ToolMemory.eraserFilter = eraserFilter
             ToolMemory.lassoFilter = lassoFilter
             ToolMemory.lassoTouch = lassoTouch
+            ToolMemory.lassoLocked = tools.lassoLocked
             ToolMemory.keepAspect = tools.keepAspect
             ToolMemory.shapeAspect = tools.shapeAspect
             ToolMemory.shotBackground = tools.shotBackground
@@ -1381,7 +1390,6 @@ fun EditorScreen(
             ToolMemory.shapeKind = shapeKind
             ToolMemory.lineStyle = lineStyle
             ToolMemory.shapeStyles = shapeStyles
-            ToolMemory.shapePins = tools.shapePins
             ToolMemory.shapeColours = tools.shapeColours
             ToolMemory.shapeEditNew = tools.shapeEditNew
             ToolMemory.penType = penType
@@ -1403,6 +1411,7 @@ fun EditorScreen(
         surface.eraserFilter = eraserFilter
         surface.lassoFilter = lassoFilter
         surface.lassoTouch = lassoTouch
+        surface.lassoLocked = tools.lassoLocked
         surface.keepAspect = tools.keepAspect
         surface.keepShapeAspect = tools.shapeAspect
         if (tool != Tool.LASSO) tools.shotMode = false
@@ -1777,6 +1786,7 @@ fun EditorScreen(
         eraserFilter = eraserFilter, onEraserFilter = { eraserFilter = it },
         lassoFilter = lassoFilter, onLassoFilter = { lassoFilter = it },
         lassoTouch = lassoTouch, onLassoTouch = { lassoTouch = it },
+        lassoLocked = tools.lassoLocked, onLassoLocked = { tools.lassoLocked = it },
         shotMode = tools.shotMode, onShotMode = { on ->
             tools.shotMode = on
             if (on) Toast.makeText(context, "Draw around what you want a picture of", Toast.LENGTH_SHORT).show()
@@ -1807,8 +1817,9 @@ fun EditorScreen(
         },
         selectMode = selectMode, onSelectMode = { selectMode = it },
         shapes = ShapeToolState(
-            kind = shapeKind, onKind = { shapeKind = it }, style = shapeStyle, onStyle = ::setShapeStyle,
-            pins = tools.shapePins, onPins = { tools.shapePins = it },
+            kind = shapeKind, onKind = { shapeKind = it }, style = shownShapeStyle(), onStyle = ::setShapeStyle,
+            pins = shapeStyles.pins, onPins = { shapeStyles = shapeStyles.copy(pins = it) },
+            memory = shapeStyles.memory, onMemory = { shapeStyles = shapeStyles.copy(memory = it) },
             colours = tools.shapeColours.map(::onPaper), onColours = { tools.shapeColours = it },
             editNew = tools.shapeEditNew, onEditNew = { tools.shapeEditNew = it },
         ),

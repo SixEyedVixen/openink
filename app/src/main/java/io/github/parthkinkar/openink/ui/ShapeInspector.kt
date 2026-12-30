@@ -35,7 +35,9 @@ import androidx.compose.ui.unit.dp
 import io.github.parthkinkar.openink.canvas.ElementPainter
 import io.github.parthkinkar.openink.canvas.ShapeHandles
 import io.github.parthkinkar.openink.canvas.ShapeOutlines
+import io.github.parthkinkar.openink.canvas.ShapeMemory
 import io.github.parthkinkar.openink.canvas.ShapeStyle
+import io.github.parthkinkar.openink.canvas.ShapeStyles
 import io.github.parthkinkar.openink.canvas.WidthKind
 import io.github.parthkinkar.openink.canvas.WidthPresets
 import io.github.parthkinkar.openink.model.ShapeKind
@@ -44,10 +46,12 @@ import kotlin.math.roundToInt
 /** Everything the shape tool's bar and cards show and change. */
 internal class ShapeToolState(
     val kind: ShapeKind, val onKind: (ShapeKind) -> Unit,
-    /** The look of the next [kind], in the colours of this paper. Every kind has its own. */
+    /** The look of the shape being changed, or else of the next [kind], in the colours of this paper. */
     val style: ShapeStyle, val onStyle: (ShapeStyle) -> Unit,
     /** The kinds on the bar, in the user's order. */
     val pins: List<ShapeKind>, val onPins: (List<ShapeKind>) -> Unit,
+    /** Which kinds are drawn like the last one, with its colours, fill and opacity. */
+    val memory: ShapeMemory, val onMemory: (ShapeMemory) -> Unit,
     /** The line colours on the bar, ARGB. */
     val colours: List<Int>, val onColours: (List<Int>) -> Unit,
     /** A new shape shows its dots and its bar at once. */
@@ -110,7 +114,7 @@ internal fun ShapeCatalogContent(state: ShapeToolState) = with(state) {
     CardHint(if (full) "The bar is full. Take a shape off it to add another." else "Tap a shape to draw it. Tap its pin to keep it on the bar.")
 }
 
-/** The settings of the shape in use: a live preview and what this kind has. They're kept for this kind only. */
+/** The settings of the shape in use: a live preview and what this kind has. */
 @Composable
 internal fun ShapeInspectorContent(state: ShapeToolState, night: Boolean, inkPalette: PaletteId, onAllShapes: () -> Unit) = with(state) {
     val fills = ShapeOutlines.fillable(kind)
@@ -146,6 +150,12 @@ internal fun ShapeInspectorContent(state: ShapeToolState, night: Boolean, inkPal
     CardColourBlock("Border colour", Color(style.strokeArgb), inkPalette, night) { if (it != null) onStyle(style.copy(strokeArgb = it.toArgb())) }
     if (fills) CardColourBlock("Fill colour", style.fillArgb?.let { Color(it) }, PaletteId.TABLE_FILL, none = true) { onStyle(style.copy(fillArgb = it?.toArgb())) }
     CardDivider()
+    SettingRow("Remember the look") { TextSegmented(ShapeMemory.entries.map { it.label }, memory.ordinal) { onMemory(ShapeMemory.entries[it]) } }
+    CardHint(when (memory) {
+        ShapeMemory.OFF -> "A fill and an opacity are for one shape: the one you're changing, or the next."
+        ShapeMemory.PINNED -> "Shapes on the bar keep their own colours, fill and opacity. The others start without."
+        ShapeMemory.ALL -> "Every shape keeps its own colours, fill and opacity for the next one of its kind."
+    })
     SwitchRow("Edit right after drawing", "A new shape shows its dots at once. Draw beside it for the next one.", on = editNew, onChange = onEditNew)
     if (kind in ShapeOutlines.POINT_KINDS) CardHint("Drag to draw the first line, then tap where each next point goes. Tap the last point again to finish.")
     CardButton("All shapes", Sym.Category, CardButtonKind.Link, onClick = onAllShapes)
@@ -217,7 +227,8 @@ internal fun ShapeOptions(
             Color(style.strokeArgb).inkAt(night), title = "Border colour", opacity = true, onDismiss = { picking = null },
             onPick = { picked ->
                 val argb = picked.pickedAt(night).toArgb()
-                if (slot in colours.indices) onColours(colours.mapIndexed { i, old -> if (i == slot) argb else old })
+                val keeps = memory == ShapeMemory.ALL || memory == ShapeMemory.PINNED && kind in pins
+                if (slot in colours.indices) onColours(colours.mapIndexed { i, old -> if (i == slot) (if (keeps) argb else ShapeStyles.opaque(argb)) else old })
                 onStyle(style.copy(strokeArgb = argb))
             },
         )
