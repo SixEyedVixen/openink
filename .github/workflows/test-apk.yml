@@ -1,0 +1,50 @@
+# Builds an APK to try a branch on a tablet: the release build under its own app ID and a debug key,
+# so it installs beside the real app. Get it from the run's page, under Artifacts.
+name: Test APK
+
+on:
+  push:
+    branches: ["feature/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - run: bash ./gradlew assembleReleaseTest --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openink-test-apk
+          path: app/build/outputs/apk/releaseTest/*.apk
+          if-no-files-found: error
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - run: bash ./gradlew testReleaseTestUnitTest --continue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: app/build/test-results
