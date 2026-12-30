@@ -615,6 +615,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     private fun applyView(state: ViewStates.ViewState) {
         // A page that no longer exists (deleted on another device): keep the opening view.
         val (ox, oy) = if (state.regionKey == null) 0f to 0f else regionOrigin(state.regionKey) ?: return
+        stopFling()
         scale = (fitScale * state.zoom).coerceIn(fitScale * minZoom, fitScale * maxZoom)
         offsetX = padLeft - (ox + state.x) * scale
         offsetY = padTop - (oy + state.y) * scale
@@ -6390,6 +6391,15 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         }
         // Holding a link shows where it goes, with what can be done about it.
         (linkMarkAt(longPressX, longPressY) ?: if (linksOpenAnywhere()) linkedAt(longPressX, longPressY) else null)?.let { (key, mark) ->
+            endPull(release = false)
+            resetPointer()
+            clearTextSelection()
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            onLinkMarkHold(key, mark, longPressX, longPressY)
+            return@Runnable
+        }
+        // A link: its card, to change or remove it. View-only: holding selects text, as anywhere.
+        if (!viewOnly) (linkMarkAt(longPressX, longPressY) ?: if (linksOpenAnywhere()) linkedAt(longPressX, longPressY) else null)?.let { (key, mark) ->
             endPull(release = false)
             resetPointer()
             clearTextSelection()

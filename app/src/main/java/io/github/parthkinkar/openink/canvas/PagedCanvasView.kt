@@ -305,6 +305,7 @@ class PagedCanvasView(context: Context) : InkSurfaceView(context) {
     /** Scrolls so page [index] starts at the top of the free area. */
     fun goToPage(index: Int) {
         if (index !in pages.indices) return
+        stopFling() // or the end of the tap that asked for this puts the old place back
         offsetY = padTop + 8 * density - tops[index] * scale
         clampViewport()
         notifyUserScroll()
