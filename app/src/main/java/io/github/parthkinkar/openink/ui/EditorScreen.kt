@@ -170,6 +170,9 @@ private object ToolMemory {
     var shapeAspect = false
     /** Screenshots have the paper in them. */
     var shotBackground = true
+    /** How the user arranged the lasso's bar and a shape's bar; null = as they come. */
+    internal var selectionBar: BarLayout? = null
+    internal var shapeBar: BarLayout? = null
     var stylusOnly = false
     /** A pen was used, or the user chose about fingers: "Stylus only" no longer switches itself on. */
     var penSeen = false
@@ -233,6 +236,8 @@ private object ToolMemory {
         keepAspect = o.optBoolean("keepAspect", keepAspect)
         shapeAspect = o.optBoolean("shapeAspect", shapeAspect)
         shotBackground = o.optBoolean("shotBackground", shotBackground)
+        selectionBar = BarLayout.read(o.optJSONObject("selectionBar"))
+        shapeBar = BarLayout.read(o.optJSONObject("shapeBar"))
         stylusOnly = o.optBoolean("stylusOnly", stylusOnly)
         penSeen = o.optBoolean("penSeen", penSeen)
         selectMode = pick("selectMode", SelectMode.entries.toTypedArray(), selectMode)
@@ -339,6 +344,7 @@ private object ToolMemory {
         .put("eraserMode", eraserMode.name).put("eraserSize", eraserSize.name)
         .put("eraserFilter", JSONObject(eraserFilter.toMap())).put("eraserInkOnly", true).put("lassoFilter", JSONObject(lassoFilter.toMap())).put("lassoTouch", lassoTouch).put("lassoLocked", lassoLocked)
         .put("keepAspect", keepAspect).put("shapeAspect", shapeAspect).put("shotBackground", shotBackground)
+        .apply { selectionBar?.let { put("selectionBar", it.toJson()) }; shapeBar?.let { put("shapeBar", it.toJson()) } }
         .put("stylusOnly", stylusOnly).put("penSeen", penSeen).put("selectMode", selectMode.name)
         .put("tapeColor", tape.color).put("tapeThickness", tape.thickness.toDouble()).put("tapePattern", tape.pattern.name)
         .put("shapeKind", shapeKind.name).put("lineStyle", lineStyle.name).put("optionsOpen", optionsOpen)
@@ -395,6 +401,8 @@ class EditorTools(saved: String) {
     var keepAspect by mutableStateOf(ToolMemory.keepAspect)
     var shapeAspect by mutableStateOf(ToolMemory.shapeAspect)
     var shotBackground by mutableStateOf(ToolMemory.shotBackground)
+    internal var selectionBar by mutableStateOf(ToolMemory.selectionBar)
+    internal var shapeBar by mutableStateOf(ToolMemory.shapeBar)
     /** The lasso's next loop takes a picture. */
     var shotMode by mutableStateOf(false)
     /** A tool was tapped twice: its settings card opens as soon as its bar is there. */
@@ -1425,7 +1433,7 @@ fun EditorScreen(
         ToolMemory.elementsPack = tools.elementsPack
         app.settings.saveToolChoices(ToolMemory.toJson())
     }
-    LaunchedEffect(surface, active, tool, colors, paneColors, settings.penPressure, widths, eraserMode, eraserSize, eraserFilter, lassoFilter, lassoTouch, tools.lassoLocked, tools.keepAspect, tools.shapeAspect, tools.shotBackground, tools.shotMode, settings.eraserGrows, stylusOnly, selectMode, viewOnly, shapeKind, lineStyle, shapeStyles, shapeStyle, tools.shapeColours, tools.shapeEditNew, penType, nibAngle, penPressures, favouritePens, textStyle, textColor, optionsOpen, laser, sticky, ruler, tableStyle, tape) {
+    LaunchedEffect(surface, active, tool, colors, paneColors, settings.penPressure, widths, eraserMode, eraserSize, eraserFilter, lassoFilter, lassoTouch, tools.lassoLocked, tools.keepAspect, tools.shapeAspect, tools.shotBackground, tools.selectionBar, tools.shapeBar, tools.shotMode, settings.eraserGrows, stylusOnly, selectMode, viewOnly, shapeKind, lineStyle, shapeStyles, shapeStyle, tools.shapeColours, tools.shapeEditNew, penType, nibAngle, penPressures, favouritePens, textStyle, textColor, optionsOpen, laser, sticky, ruler, tableStyle, tape) {
         if (active) {
             ToolMemory.colors = colors
             ToolMemory.widths = widths
@@ -1438,6 +1446,8 @@ fun EditorScreen(
             ToolMemory.keepAspect = tools.keepAspect
             ToolMemory.shapeAspect = tools.shapeAspect
             ToolMemory.shotBackground = tools.shotBackground
+            ToolMemory.selectionBar = tools.selectionBar
+            ToolMemory.shapeBar = tools.shapeBar
             ToolMemory.stylusOnly = stylusOnly
             ToolMemory.selectMode = selectMode
             ToolMemory.tape = tape
@@ -1779,6 +1789,14 @@ fun EditorScreen(
         }
     }
 
+    /** Something was dragged from the library bar and let go [at] this place on the screen: only the page takes it. */
+    fun dropFromLibrary(item: io.github.parthkinkar.openink.storage.LibraryItem, at: androidx.compose.ui.geometry.Offset) {
+        val corner = IntArray(2).also(surface::getLocationOnScreen)
+        val x = at.x - corner[0]
+        val y = at.y - corner[1]
+        if (x >= 0 && y >= 0 && x < surface.width && y < surface.height) insertFromLibrary(item, androidx.compose.ui.geometry.Offset(x, y))
+    }
+
     // The "Paste" bubble after a long press on empty paper: where, and what it would paste.
     var pasteOffer by remember { mutableStateOf<Pair<FloatArray, PasteSource>?>(null) }
     fun offerPaste(): Boolean {
@@ -1924,7 +1942,7 @@ fun EditorScreen(
         elementsOpen = elementsBar || elementsPanel,
         onElements = { commitTyping(); elementsBar = !(elementsBar || elementsPanel); elementsPanel = false },
         onElementsPanel = { elementsBar = true; showElements(true) },
-        elementsBar = if (!library) null else { vertical -> LibraryBar(vertical, elementsPanel, onInsert = { insertFromLibrary(it, null) }, onPanel = { showElements(!elementsPanel) }) },
+        elementsBar = if (!library) null else { vertical -> LibraryBar(vertical, elementsPanel, onInsert = { insertFromLibrary(it, null) }, onDrop = ::dropFromLibrary, onPanel = { showElements(!elementsPanel) }) },
         onInsertImage = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
         canPasteImage = {
             val cm = context.getSystemService(android.content.ClipboardManager::class.java)
@@ -2191,6 +2209,7 @@ fun EditorScreen(
                         }
                     },
                     onShape = surface.selectionShape()?.let { (key, e) -> { surface.editShape(key, e.id) } },
+                    layout = BarSaved(tools.selectionBar) { tools.selectionBar = it },
                 )
             }
         }
@@ -2578,7 +2597,7 @@ fun EditorScreen(
                     onKeep = { keeping = surface.selectionToKeep() }, onScreenshot = { shot = surface.selectionShot() },
                     onCopy = { surface.copySelection(); Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show() },
                 )
-                key(shapeSel.second.id) { shapeTick.let { ShapeBar(surface, shapeSel.second, palette, nightShown, more, onLasso = { withLasso { surface.selectObject(shapeSel.first, shapeSel.second) } }) } }
+                key(shapeSel.second.id) { shapeTick.let { ShapeBar(surface, shapeSel.second, palette, nightShown, more, BarSaved(tools.shapeBar) { tools.shapeBar = it }, onLasso = { withLasso { surface.selectObject(shapeSel.first, shapeSel.second) } }) } }
             }
         }
 

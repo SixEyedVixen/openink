@@ -1,26 +1,7 @@
 package io.github.parthkinkar.openink.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import io.github.parthkinkar.openink.canvas.AlignTo
 import io.github.parthkinkar.openink.canvas.InkSurfaceView
 
@@ -32,63 +13,36 @@ internal class MoreActions(
     val onKeep: (() -> Unit)?, val onScreenshot: () -> Unit, val onCopy: () -> Unit,
 )
 
-private enum class MoreRow { ALIGN, LAYER, FLIP }
+/** Where these are to begin with. */
+internal val MoreIds = listOf("align", "layers", "flip", "aspect", "cut", "lock", "link", "keep", "shot")
 
 /**
- * More: lining up, layers, flipping, duplicating and deleting as a row of icons, the rest below. What
- * it does is done to the selection; [act] makes that whatever this bar belongs to.
+ * What the lasso's bar and a shape's bar have in common, for [CustomBar]. What these do is done to
+ * the selection; [act] makes that whatever the bar belongs to. [locked]: it's locked now.
  */
-@Composable
-internal fun MoreButton(surface: InkSurfaceView, actions: MoreActions, aligns: Boolean, layers: Boolean, before: () -> Unit = {}, act: (() -> Unit) -> Unit = { it() }) {
-    ContextMenuButton("More", null, width = 236.dp, icon = { tint -> SymIcon(Sym.MoreHoriz, size = 20.dp, tint = tint) }) { close ->
-        var row by remember { mutableStateOf<MoreRow?>(null) }
-        fun toggle(which: MoreRow) { row = if (row == which) null else which }
-        fun run(action: () -> Unit) { close(); before(); act(action) }
-        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            MoreIcon("Align", row == MoreRow.ALIGN, aligns, { toggle(MoreRow.ALIGN) }) { AlignIcon(AlignTo.LEFT, it) }
-            MoreIcon("Layers", row == MoreRow.LAYER, layers, { toggle(MoreRow.LAYER) }) { LayerIcon(true, it) }
-            MoreIcon("Flip", row == MoreRow.FLIP, true, { toggle(MoreRow.FLIP) }) { FlipIcon(true, it) }
-            MoreIcon("Duplicate", onClick = { run { surface.duplicateSelection() } }) { SymIcon(Sym.ControlPointDuplicate, size = 20.dp, tint = it) }
-            MoreIcon("Delete", onClick = { run { surface.deleteSelection() } }) { SymIcon(Sym.Delete, size = 20.dp, tint = Oi.colors.danger) }
-        }
-        row?.let { open ->
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(12.dp)).background(Oi.colors.field),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                when (open) {
-                    MoreRow.ALIGN -> AlignTo.entries.forEach { to -> MoreIcon(to.label, size = 36, onClick = { run { surface.alignSelection(to) } }) { AlignIcon(to, it) } }
-                    MoreRow.LAYER -> {
-                        MoreIcon("Bring to front", onClick = { run { surface.layerSelection(front = true) } }) { LayerIcon(true, it) }
-                        MoreIcon("Send to back", onClick = { run { surface.layerSelection(front = false) } }) { LayerIcon(false, it) }
-                    }
-                    MoreRow.FLIP -> {
-                        MoreIcon("Flip horizontally", onClick = { run { surface.flipSelection(horizontal = true) } }) { FlipIcon(true, it) }
-                        MoreIcon("Flip vertically", onClick = { run { surface.flipSelection(horizontal = false) } }) { FlipIcon(false, it) }
-                    }
-                }
-            }
-        }
-        OiMenuDivider()
-        OiMenuRow("Keep aspect ratio", selected = actions.aspect, onClick = { actions.onAspect(!actions.aspect) }) { AspectIcon(it) }
-        OiMenuDivider()
-        OiMenuItem("Copy", Sym.ContentCopy, onClick = { run(actions.onCopy) })
-        OiMenuItem("Cut", Sym.ContentCut, onClick = { run { surface.cutSelection() } })
-        OiMenuItem("Lock", Sym.Lock, onClick = { run { surface.lockSelection(true) } })
-        actions.onLink?.let { link -> OiMenuItem(if (actions.linked) "Edit link" else "Create a link", Sym.AddLink, onClick = { run(link) }) }
-        actions.onKeep?.let { keep -> OiMenuItem("Add to library", Sym.Widgets, onClick = { run(keep) }) }
-        OiMenuItem("Screenshot", Sym.Screenshot, onClick = { run(actions.onScreenshot) })
-    }
-}
-
-@Composable
-private fun MoreIcon(label: String, selected: Boolean = false, enabled: Boolean = true, onClick: () -> Unit, size: Int = 42, icon: @Composable (Color) -> Unit) {
-    val c = Oi.colors
-    Box(
-        Modifier.hoverName(label).size(size.dp).clip(RoundedCornerShape(12.dp)).background(if (selected) c.primarySoft else Color.Transparent)
-            .clickable(enabled = enabled, onClick = onClick).semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) { icon(if (!enabled) c.textFaint else if (selected) c.onPrimarySoft else c.textMuted) }
+internal fun moreItems(
+    surface: InkSurfaceView, actions: MoreActions, aligns: Boolean, layers: Boolean, locked: Boolean,
+    before: () -> Unit = {}, act: (() -> Unit) -> Unit = { it() },
+): List<BarItem> = buildList {
+    fun run(action: () -> Unit) { before(); act(action) }
+    fun choice(label: String, action: () -> Unit, icon: @Composable (Color) -> Unit) = BarChoiceItem(label, { run(action) }, icon)
+    add(BarItem("align", "Align", enabled = aligns, small = true, choices = AlignTo.entries.map { to -> choice(to.label, { surface.alignSelection(to) }) { AlignIcon(to, it) } }) { AlignIcon(AlignTo.LEFT, it) })
+    add(BarItem("layers", "Layers", enabled = layers, small = true, choices = listOf(
+        choice("Bring to front", { surface.layerSelection(front = true) }) { LayerIcon(true, it) },
+        choice("Send to back", { surface.layerSelection(front = false) }) { LayerIcon(false, it) },
+    )) { LayerIcon(true, it) })
+    add(BarItem("flip", "Flip", small = true, choices = listOf(
+        choice("Flip horizontally", { surface.flipSelection(horizontal = true) }) { FlipIcon(true, it) },
+        choice("Flip vertically", { surface.flipSelection(horizontal = false) }) { FlipIcon(false, it) },
+    )) { FlipIcon(true, it) })
+    add(symItem("copy", Sym.ContentCopy, "Copy") { run(actions.onCopy) })
+    add(symItem("duplicate", Sym.ControlPointDuplicate, "Duplicate") { run { surface.duplicateSelection() } })
+    add(BarItem("aspect", "Keep aspect ratio", selected = actions.aspect, stays = true, onClick = { actions.onAspect(!actions.aspect) }) { AspectIcon(it) })
+    add(symItem("cut", Sym.ContentCut, "Cut") { run { surface.cutSelection() } })
+    add(symItem("lock", if (locked) Sym.LockOpen else Sym.Lock, if (locked) "Unlock" else "Lock") { run { surface.lockSelection(!locked) } })
+    actions.onLink?.let { link -> add(symItem("link", Sym.AddLink, if (actions.linked) "Edit link" else "Create a link") { run(link) }) }
+    actions.onKeep?.let { keep -> add(symItem("keep", Sym.Widgets, "Add to library") { run(keep) }) }
+    add(symItem("shot", Sym.Screenshot, "Screenshot") { run(actions.onScreenshot) })
 }
 
 /** All there is for something locked. */

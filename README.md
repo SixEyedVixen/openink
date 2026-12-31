@@ -87,7 +87,7 @@ is about 47 MB; AI models are separate, optional downloads.
   them, see your own words in each, and download the ones you like for use offline (Settings → Fonts)
 - **Lasso** (freehand or rectangle; with **Select on touch** it picks everything it so much as touches): move, resize, rotate (with a live slider), flip horizontally or
   vertically (typed text stays readable), duplicate, recolour, change thickness, pen or line style
-  (dashed, dotted), line up, bring to front or back, lock (the lasso then passes it by, unless **Lock** in its bar is on), copy, cut, paste, delete. It can pick only some kinds of things, such as only handwriting. A short bar beside what you picked, with similar actions grouped in small menus
+  (dashed, dotted), line up, bring to front or back, lock (the lasso then passes it by; with **Lock** in its bar on, it picks and changes locked things like any other), copy, cut, paste, delete. It can pick only some kinds of things, such as only handwriting. A short bar beside what you picked, with similar actions grouped in small menus. Hold and drag its buttons to rearrange them, put them in the **⋯** menu or hide them
 - **Screenshot**: draw around any part of a page, or pick something first, and copy or share it as a picture, with the
   paper or on a transparent background
 - **Tidy up handwriting**: lasso your writing and pick Writing → Tidy up. Sloping lines become level, words get
