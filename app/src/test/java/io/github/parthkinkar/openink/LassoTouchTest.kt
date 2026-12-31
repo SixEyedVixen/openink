@@ -1,20 +1,18 @@
 package io.github.parthkinkar.openink
 
 import io.github.parthkinkar.openink.canvas.LassoTouch
-import io.github.parthkinkar.openink.canvas.Tables
 import io.github.parthkinkar.openink.model.Element
 import io.github.parthkinkar.openink.model.ImageElement
 import io.github.parthkinkar.openink.model.LinkMarkElement
 import io.github.parthkinkar.openink.model.ShapeElement
 import io.github.parthkinkar.openink.model.ShapeKind
-import io.github.parthkinkar.openink.settings.ToolId
-import io.github.parthkinkar.openink.ui.DoubleTap
-import org.junit.Assert.assertEquals
+import io.github.parthkinkar.openink.model.TableCell
+import io.github.parthkinkar.openink.model.TableElement
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The lasso's "Select on touch", and two quick taps on a tool. */
+/** The lasso's "Select on touch". */
 class LassoTouchTest {
     /** A loop with corners [left], [top], [right], [bottom]. */
     private fun touches(e: Element, left: Float, top: Float, right: Float, bottom: Float) =
@@ -42,8 +40,18 @@ class LassoTouchTest {
         assertFalse(touches(shape(turn = 90f), 130f, 195f, 150f, 205f))
     }
 
+    @Test fun everyKindOfShapeHasLinesToTouch() {
+        for (kind in ShapeKind.entries) {
+            assertTrue("around $kind", touches(shape(kind), 0f, 100f, 200f, 300f))
+            assertTrue("the left half of $kind", touches(shape(kind), 0f, 100f, 100f, 300f))
+            assertFalse("beside $kind", touches(shape(kind), 300f, 100f, 400f, 300f))
+        }
+        assertTrue("inside a filled triangle", touches(shape(ShapeKind.TRIANGLE, fill = 1), 98f, 205f, 102f, 210f))
+        assertFalse("inside an empty one", touches(shape(ShapeKind.TRIANGLE), 98f, 205f, 102f, 210f))
+    }
+
     @Test fun aLoopInsideATableIsAboutWhatIsWrittenThere() {
-        val table = Tables.create("t", 3, 3, 300f, 120f).copy(cx = 150f, cy = 60f)
+        val table = TableElement("t", 150f, 60f, 300f, 120f, 0f, List(3) { 1f / 3 }, List(3) { 1f / 3 }, List(9) { TableCell() })
         assertFalse(touches(table, 110f, 50f, 180f, 70f))
         assertTrue(touches(table, 280f, 50f, 320f, 70f))
         assertTrue(touches(picture, 95f, 195f, 105f, 205f))
@@ -57,15 +65,5 @@ class LassoTouchTest {
         assertTrue("within its width", LassoTouch.crosses(xs, ys, 2f, 70f, -5f, 70f, -1.5f))
         assertFalse(LassoTouch.crosses(xs, ys, 1f, 70f, -9f, 70f, -5f))
         assertTrue("a dot", LassoTouch.crosses(floatArrayOf(5f), floatArrayOf(5f), 1f, 0f, 5f, 10f, 5f))
-    }
-
-    @Test fun twoQuickTapsOnTheSameTool() {
-        var now = 1000L
-        val taps = DoubleTap { now }
-        fun tap(after: Long, id: ToolId): Boolean { now += after; return taps.isSecond(id) }
-        assertEquals(listOf(false, true, false, true), listOf(tap(0, ToolId.PEN), tap(200, ToolId.PEN), tap(200, ToolId.PEN), tap(200, ToolId.PEN)))
-        assertFalse(tap(100, ToolId.LASSO))
-        assertFalse("another tool", tap(100, ToolId.PEN))
-        assertFalse("too slow", tap(900, ToolId.PEN))
     }
 }

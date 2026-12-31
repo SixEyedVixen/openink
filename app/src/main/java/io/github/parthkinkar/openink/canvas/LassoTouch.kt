@@ -50,14 +50,15 @@ object LassoTouch {
         val a = Math.toRadians(e.rotation.toDouble())
         val c = cos(a).toFloat()
         val s = sin(a).toFloat()
-        fun placed(points: List<ShapePoint>) = FloatArray(points.size * 2) { i ->
-            val p = points[i / 2]
-            if (i % 2 == 0) e.cx + p.x * c - p.y * s else e.cy + p.x * s + p.y * c
+        fun placed(points: List<Pair<Float, Float>>) = FloatArray(points.size * 2) { i ->
+            val (x, y) = points[i / 2]
+            if (i % 2 == 0) e.cx + x * c - y * s else e.cy + x * s + y * c
         }
-        if (e is ShapeElement) return ShapeOutlines.of(e).map { placed(it.parts.flatten()) }.filter { it.size >= 4 }
+        // Each line whole, not in its straight and smooth parts: to tell what's inside it.
+        if (e is ShapeElement) return ShapeOutlines.of(e).map { o -> placed(o.parts.flatten().map { it.x to it.y }) }.filter { it.size >= 4 }
         val w = e.width / 2
         val h = e.height / 2
-        return listOf(placed(listOf(ShapePoint(-w, -h), ShapePoint(w, -h), ShapePoint(w, h), ShapePoint(-w, h), ShapePoint(-w, -h))))
+        return listOf(placed(listOf(-w to -h, w to -h, w to h, -w to h, -w to -h)))
     }
 
     /** Whether the loop touches the ink of [stroke]. */

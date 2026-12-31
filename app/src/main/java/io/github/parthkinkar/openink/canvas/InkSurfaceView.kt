@@ -6533,8 +6533,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             pickCells(CellRange(r, c, r, c))
             return@Runnable
         }
-        // Holding a link shows where it goes, with what can be done about it.
-        (linkMarkAt(longPressX, longPressY) ?: if (linksOpenAnywhere()) linkedAt(longPressX, longPressY) else null)?.let { (key, mark) ->
+        // A link: its card, to change or remove it. View-only: holding selects text, as anywhere.
+        if (!viewOnly) (linkMarkAt(longPressX, longPressY) ?: if (linksOpenAnywhere()) linkedAt(longPressX, longPressY) else null)?.let { (key, mark) ->
             endPull(release = false)
             resetPointer()
             clearTextSelection()
