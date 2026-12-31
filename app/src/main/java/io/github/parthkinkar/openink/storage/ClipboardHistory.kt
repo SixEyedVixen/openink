@@ -58,16 +58,42 @@ class ClipboardHistory(private val root: File) {
             }
         }.getOrDefault(emptyList())
         _entries.value = list.filter { File(root, it.id).isDirectory }
+        dropRepeats()
     }
+
+    /** Older versions kept the same thing again each time it was copied: only the newest of those stays. */
+    private fun dropRepeats() {
+        val kept = ArrayList<ClipEntry>()
+        val gone = _entries.value.filter { e ->
+            val again = kept.any { it.label == e.label && SameCopy.sameSize(it.width, it.height, e.width, e.height) && isSame(it, read(e.id)) }
+            if (!again) kept += e
+            again
+        }
+        if (gone.isEmpty()) return
+        save(kept)
+        gone.forEach { File(root, it.id).deleteRecursively() }
+    }
+
+    /** False too when either can't be read: then both stay. */
+    private fun isSame(entry: ClipEntry, content: ClipContent?): Boolean =
+        content != null && runCatching { read(entry.id)?.let { SameCopy.same(it, content) } }.getOrNull() == true
 
     fun thumbFile(id: String) = File(root, "$id/thumb.png")
 
     /**
      * Adds a copy (strokes/objects placed with the selection's top-left at 0,0; pictures read from
-     * [sourceAssets]). The oldest entries beyond [MAX] are deleted.
+     * [sourceAssets]). The oldest entries beyond [MAX] are deleted. Something that's there already
+     * isn't added again: it moves to the front.
      */
     fun add(strokes: List<Stroke>, elements: List<Element>, sourceAssets: File?, width: Float, height: Float) {
         if (strokes.isEmpty() && elements.isEmpty()) return
+        val label = labelOf(strokes, elements)
+        val content = ClipContent(strokes, elements, sourceAssets ?: root, width, height)
+        val there = _entries.value.firstOrNull { it.label == label && SameCopy.sameSize(it.width, it.height, width, height) && isSame(it, content) }
+        if (there != null) {
+            save(listOf(there.copy(time = System.currentTimeMillis(), recent = true)) + _entries.value.filter { it.id != there.id })
+            return
+        }
         val id = UUID.randomUUID().toString()
         val dir = File(root, id).apply { mkdirs() }
         val assets = File(dir, "assets").apply { mkdirs() }
@@ -84,7 +110,7 @@ class ClipboardHistory(private val root: File) {
             writeAtomically(File(dir, "thumb.png")) { thumb.compress(Bitmap.CompressFormat.PNG, 100, it) }
             thumb.recycle()
         }
-        val entry = ClipEntry(id, System.currentTimeMillis(), labelOf(strokes, elements), width, height)
+        val entry = ClipEntry(id, System.currentTimeMillis(), label, width, height)
         val all = listOf(entry) + _entries.value
         all.drop(MAX).forEach { File(root, it.id).deleteRecursively() }
         save(all.take(MAX))
