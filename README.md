@@ -90,7 +90,7 @@ is about 47 MB; AI models are separate, optional downloads.
   them, see your own words in each, and download the ones you like for use offline (Settings → Fonts)
 - **Lasso** (freehand or rectangle; with **Select on touch** it picks everything it so much as touches): move, resize, rotate (with a live slider), flip horizontally or
   vertically (typed text stays readable), duplicate, recolour, change thickness, pen or line style
-  (dashed, dotted), line up, bring to front or back, lock (the lasso then passes it by; with **Lock** in its bar on, it picks and changes locked things like any other), copy, cut, paste, delete. It can pick only some kinds of things, such as only handwriting. A short bar beside what you picked, with similar actions grouped in small menus. Hold and drag its buttons to rearrange them, put them in the **⋯** menu or hide them
+  (dashed, dotted), line up, bring to front or back, lock (the lasso then passes it by; with **Lock** in its bar on, it picks and changes locked things like any other), copy, cut, paste, delete. It can pick only some kinds of things, such as only handwriting. A short bar beside what you picked, with similar actions grouped in small menus. Hold and drag its buttons to rearrange them, put them in the **⋯** menu or hide them; the toolbar, the bars beside it, and the eraser's and the lasso's bars can be arranged the same way, each with its own buttons
 - **Annotation layers**: open Layers from the notebook menu to keep writing and corrections separate across a notebook.
   Add, rename, reorder, show, hide or lock layers; choose the active editable layer for new writing. The eraser and
   lasso can work on this layer or all visible layers, and the lasso can move a selection to another editable layer.

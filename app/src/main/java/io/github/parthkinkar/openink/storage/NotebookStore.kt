@@ -413,7 +413,6 @@ object StrokeCodec {
         // Newer parts only ever after the older ones: a version that doesn't know a part stops reading there.
         InkLockBlock.write(out, strokes.map(InkMarks::isLocked))
         InkCellBlock.write(out, strokes.map(InkMarks::cellOf))
-        InkLockBlock.write(out, strokes.map(InkMarks::isLocked))
         out.flush()
     }
 

@@ -36,12 +36,14 @@ internal fun LayoutCoordinates.onScreen(): Rect = Rect(positionOnScreen(), size.
  * Lets a button of a bar or menu be dragged away with a pen or a finger: hold it first or, with
  * [pull], just pull it that way (across a bar that scrolls the other way). A tap stays the button's
  * own. [onMove] gets the place on the screen; [onEnd] is told whether it was dropped somewhere.
+ * [onHold]: held, and let go without having moved.
  */
 @Composable
-internal fun Modifier.dragAway(key: Any?, pull: Orientation? = null, onStart: () -> Unit, onMove: (Offset) -> Unit, onEnd: (dropped: Boolean) -> Unit): Modifier {
+internal fun Modifier.dragAway(key: Any?, pull: Orientation? = null, onStart: () -> Unit, onMove: (Offset) -> Unit, onHold: () -> Unit = {}, onEnd: (dropped: Boolean) -> Unit): Modifier {
     val start by rememberUpdatedState(onStart)
     val move by rememberUpdatedState(onMove)
     val end by rememberUpdatedState(onEnd)
+    val held by rememberUpdatedState(onHold)
     val touch = LocalHapticFeedback.current
     var here by remember { mutableStateOf<LayoutCoordinates?>(null) }
     return onGloballyPositioned { here = it }.pointerInput(key, pull) {
@@ -70,6 +72,7 @@ internal fun Modifier.dragAway(key: Any?, pull: Orientation? = null, onStart: ()
             fun place(at: Offset) = here?.takeIf { it.isAttached }?.let { it.positionOnScreen() + at }
             var moved = pulled
             var dropped = false
+            var still = false
             start()
             touch.performHapticFeedback(HapticFeedbackType.LongPress)
             place(down.position)?.let(move)
@@ -78,12 +81,13 @@ internal fun Modifier.dragAway(key: Any?, pull: Orientation? = null, onStart: ()
                 while (true) {
                     val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
                     change.consume()
-                    if (!change.pressed) { dropped = moved; break }
+                    if (!change.pressed) { dropped = moved; still = !moved; break }
                     // A finger that holds still trembles a little: that's no drag yet.
                     if ((change.position - down.position).getDistance() > slop * 1.5f) moved = true
                     if (moved) place(change.position)?.let(move)
                 }
             } finally { end(dropped) }
+            if (still) held()
         }
     }
 }

@@ -4,7 +4,13 @@ import io.github.parthkinkar.openink.ui.BarLayout
 import io.github.parthkinkar.openink.ui.BarPlace
 import io.github.parthkinkar.openink.ui.SelectionBarStandard
 import io.github.parthkinkar.openink.ui.ShapeBarStandard
+import io.github.parthkinkar.openink.ui.EraserBarStandard
+import io.github.parthkinkar.openink.ui.LassoBarStandard
+import io.github.parthkinkar.openink.ui.LeftBarStandard
+import io.github.parthkinkar.openink.ui.RightBarStandard
+import io.github.parthkinkar.openink.ui.ToolBarStandard
 import io.github.parthkinkar.openink.ui.dropBefore
+import io.github.parthkinkar.openink.ui.groupStarts
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -42,7 +48,22 @@ class BarLayoutTest {
     }
 
     @Test fun `every button is in one place`() {
-        for (s in listOf(SelectionBarStandard, ShapeBarStandard)) (s.bar + s.menu + s.hidden).let { assertEquals(it.size, it.toSet().size) }
+        for (s in listOf(SelectionBarStandard, ShapeBarStandard, EraserBarStandard, LassoBarStandard, LeftBarStandard, RightBarStandard, ToolBarStandard)) (s.bar + s.menu + s.hidden).let { assertEquals(it.size, it.toSet().size) }
+    }
+
+    @Test fun `the toolbar follows the order and the hidden tools in Settings`() {
+        val t = BarLayout(listOf("undo", "a", "redo", "b", "c"), listOf("d"))
+        // What isn't a tool stays where it was put.
+        assertEquals(BarLayout(listOf("undo", "c", "redo", "a"), listOf("d"), listOf("b")), t.withTools(listOf("d", "c", "b", "a"), setOf("b")))
+        // Shown again, and new to the arrangement.
+        assertEquals(BarLayout(listOf("undo", "a", "redo", "b", "c", "e"), listOf("d")), t.moved("b", BarPlace.HIDDEN).withTools(listOf("a", "b", "c", "d", "e"), emptySet()))
+        assertEquals(t, t.withTools(listOf("a", "b", "c", "d"), emptySet()))
+    }
+
+    @Test fun `a line where another group starts, and none once they're mixed`() {
+        assertEquals(listOf(false, false, true, true), groupStarts(listOf(1, 1, 2, 3)))
+        assertEquals(listOf(false, false, false, false), groupStarts(listOf(1, 2, 1, 2)))
+        assertEquals(emptyList<Boolean>(), groupStarts(emptyList()))
     }
 
     @Test fun `dropped before the first button whose middle is further on`() {

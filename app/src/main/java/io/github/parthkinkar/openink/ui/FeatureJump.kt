@@ -48,52 +48,47 @@ internal object FeatureJump {
 
 /** Which button is lit up, because someone looked for what it does. Buttons join in with [spotlight]. */
 internal object Spotlight {
-    enum class Cluster { LEFT, RIGHT, MORE }
-
     /** What the lit button may be called (its name depends on the layout and on whether it's on). */
     var names by mutableStateOf(emptyList<String>())
         private set
-    /** Which cluster it's in: one that is folded into a panel opens it. */
-    var cluster by mutableStateOf<Cluster?>(null)
-        private set
 
     fun light(spot: Spot) {
-        val (where, called) = when (spot) {
-            Spot.STYLUS_ONLY -> Cluster.LEFT to listOf("Stylus only", "Fingers draw")
-            Spot.PAGES, Spot.SLIM_PAGES -> Cluster.LEFT to listOf("Pages")
-            Spot.SEARCH -> Cluster.LEFT to listOf("Search")
-            Spot.SUMMARIZE -> Cluster.LEFT to listOf("Summarize")
-            Spot.SWITCH -> Cluster.LEFT to listOf("Switch notebook", "Notes")
-            Spot.NIGHT -> Cluster.RIGHT to listOf("Night mode")
-            Spot.VIEW_ONLY -> Cluster.RIGHT to listOf("View only")
-            Spot.RECORD -> Cluster.RIGHT to listOf("Audio recording")
-            Spot.FOCUS -> Cluster.RIGHT to listOf("Focus timer")
-            Spot.SIDE_BY_SIDE -> Cluster.MORE to listOf("Side by side")
-            Spot.HIDE_NOTES -> Cluster.MORE to listOf("Hide my notes")
-            Spot.MARKS -> Cluster.MORE to listOf("Highlights & notes")
-            Spot.TASKS -> Cluster.MORE to listOf("Tasks")
-            Spot.RELATED -> Cluster.MORE to listOf("Related notes")
-            Spot.EXPORT -> Cluster.MORE to listOf("Export")
-            Spot.TEMPLATE -> Cluster.MORE to listOf("Page template", "Canvas template")
-            Spot.SAVE_TEMPLATE -> Cluster.MORE to listOf("Save page as template")
-            Spot.FOLD -> Cluster.MORE to listOf("Fold all sticky notes", "Open all sticky notes")
-            Spot.CLEAR -> Cluster.MORE to listOf("Clear page", "Clear canvas")
+        names = when (spot) {
+            Spot.STYLUS_ONLY -> listOf("Stylus only", "Fingers draw")
+            Spot.PAGES, Spot.SLIM_PAGES -> listOf("Pages")
+            Spot.SEARCH -> listOf("Search")
+            Spot.SUMMARIZE -> listOf("Summarize")
+            Spot.SWITCH -> listOf("Switch notebook", "Notes")
+            Spot.NIGHT -> listOf("Night mode")
+            Spot.VIEW_ONLY -> listOf("View only")
+            Spot.RECORD -> listOf("Audio recording")
+            Spot.FOCUS -> listOf("Focus timer")
+            Spot.SIDE_BY_SIDE -> listOf("Side by side")
+            Spot.HIDE_NOTES -> listOf("Hide my notes")
+            Spot.MARKS -> listOf("Highlights & notes")
+            Spot.TASKS -> listOf("Tasks")
+            Spot.RELATED -> listOf("Related notes")
+            Spot.EXPORT -> listOf("Export")
+            Spot.TEMPLATE -> listOf("Page template", "Canvas template")
+            Spot.SAVE_TEMPLATE -> listOf("Save page as template")
+            Spot.FOLD -> listOf("Fold all sticky notes", "Open all sticky notes")
+            Spot.CLEAR -> listOf("Clear page", "Clear canvas")
         }
-        cluster = where
-        names = called
     }
 
-    fun light(tool: io.github.parthkinkar.openink.settings.ToolId) { cluster = null; names = listOf(tool.label) }
+    fun light(tool: io.github.parthkinkar.openink.settings.ToolId) { names = listOf(tool.label) }
 
-    fun off() { cluster = null; names = emptyList() }
+    fun off() { names = emptyList() }
+
+    /** Whether [name] is lit. "Night mode is on" is the button "Night mode" too. */
+    fun lights(name: String) = names.any { name == it || name.startsWith("$it ") || name.startsWith("$it:") }
 }
 
 /** A pulsing ring around the button called [name] while it's lit up; in a scrolling panel it also scrolls into view. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun Modifier.spotlight(name: String, shape: Shape): Modifier {
-    // "Night mode is on" is the button "Night mode" too.
-    if (Spotlight.names.none { name == it || name.startsWith("$it ") || name.startsWith("$it:") }) return this
+    if (!Spotlight.lights(name)) return this
     val requester = remember { BringIntoViewRequester() }
     LaunchedEffect(requester) { requester.bringIntoView() }
     val pulse by rememberInfiniteTransition(label = "spotlight").animateFloat(1f, 0.25f, infiniteRepeatable(tween(520), RepeatMode.Reverse), label = "pulse")

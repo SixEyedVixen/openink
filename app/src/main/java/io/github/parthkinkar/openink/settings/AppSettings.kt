@@ -544,6 +544,12 @@ class SettingsRepository(context: Context, private val scope: CoroutineScope) {
         save { it[keyHidden] = next.joinToString(",") { t -> t.name } }
     }
 
+    /** The tools' order and which are hidden, as arranged on the toolbar itself. */
+    fun setTools(order: List<ToolId>, hidden: Set<ToolId>) = save {
+        it[keyOrder] = order.joinToString(",") { t -> t.name }
+        it[keyHidden] = hidden.joinToString(",") { t -> t.name }
+    }
+
     fun resetToolbar() = save {
         it.remove(keyOrder)
         it.remove(keyHidden)

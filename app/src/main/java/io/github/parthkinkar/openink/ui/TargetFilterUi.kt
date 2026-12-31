@@ -102,53 +102,14 @@ internal fun FilterDot(on: Boolean, warn: Boolean, icon: @Composable () -> Unit)
 }
 
 /**
- * What a tool works on, in its settings bar: an icon for as many kinds as [places] allows, and a
- * button that opens the others. Tap one to switch it on or off, hold it for only that kind (again:
- * back to [default]).
+ * What a tool works on, for its settings bar: a tap switches a kind on or off; held and let go, there's
+ * only that kind (again: back to [default]). Held and dragged it changes its place, like any button.
  */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun TargetIcons(tool: String, filter: TargetFilter, onChange: (TargetFilter) -> Unit, default: TargetFilter, places: Int) {
-    val icons = kindsInBar(places)
-    val others = TargetType.entries.drop(icons)
-    TargetType.entries.take(icons).forEach { TargetIcon(tool, it, filter, onChange, default) }
-    if (others.isEmpty()) return
-    var open by remember { mutableStateOf(false) }
-    Box {
-        BarChoice("$tool: more kinds, ${others.count { it in filter }} of ${others.size} on", selected = open, onClick = { open = true }) { tint ->
-            FilterDot(others.any { (it in filter) != (it in default) }, warn = others.any { it in filter && it !in default }) {
-                SymIcon(Sym.MoreHoriz, size = 18.dp, tint = tint)
-            }
-        }
-        OiMenu(expanded = open, onDismiss = { open = false }, width = menuWidth(others.size)) {
-            // In a very narrow window they take two lines.
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                others.forEach { TargetIcon(tool, it, filter, onChange, default) }
-            }
-        }
-    }
-}
-
-/** Looks like a [BarChoice]. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun TargetIcon(tool: String, type: TargetType, filter: TargetFilter, onChange: (TargetFilter) -> Unit, default: TargetFilter) {
-    val c = Oi.colors
-    val on = type in filter
-    val held = filter.held(type, default)
-    Box(
-        Modifier.hoverName(type.label).size(32.dp).clip(CircleShape)
-            .then(if (on) Modifier.background(c.primarySoft).border(1.dp, c.primary, CircleShape) else Modifier)
-            .combinedClickable(
-                role = Role.Switch,
-                onClickLabel = if (on) "switch off" else "switch on",
-                onLongClickLabel = if (held == default) "bring back the usual kinds" else "switch on only ${type.label}",
-                onLongClick = { onChange(held) },
-                onClick = { onChange(filter.toggled(type)) },
-            )
-            .semantics { contentDescription = "$tool: ${type.label}"; toggleableState = ToggleableState(on) },
-        contentAlignment = Alignment.Center,
-    ) { TargetGlyph(type, if (on) c.onPrimarySoft else c.text) }
+internal fun kindItems(tool: String, filter: TargetFilter, onChange: (TargetFilter) -> Unit, default: TargetFilter, group: Int): List<BarItem> = TargetType.entries.map { type ->
+    BarItem(
+        type.name, "$tool: ${type.label}", type in filter, title = type.label, small = true, stays = true, toggle = true, group = group,
+        onHold = { onChange(filter.held(type, default)) }, onClick = { onChange(filter.toggled(type)) },
+    ) { TargetGlyph(type, it) }
 }
 
 @Composable
@@ -164,27 +125,4 @@ private fun TargetGlyph(type: TargetType, tint: Color) {
         TargetType.TABLES -> SymIcon(Sym.TableChart, size = 18.dp, tint = tint)
         TargetType.STICKY_NOTES -> StickyIcon(tint, Oi.colors.card, size = 20.dp)
     }
-}
-
-/** A round button in a settings bar with the gap to the next one. */
-private val BarSlot = 36.dp
-
-/** Sizes are rounded to whole pixels one by one, which adds up along a row. */
-private val RoundingSpare = 4.dp
-
-/** How wide the menu is that has this many round [buttons] in one row. */
-internal fun menuWidth(buttons: Int): Dp = BarSlot * buttons + 12.dp + RoundingSpare
-
-/** How long a settings bar is with this many round [buttons] and [dividers] and these [wide] pieces. */
-internal fun barLength(buttons: Int, dividers: Int, wide: List<Dp>): Dp =
-    wide.fold(12.dp + BarSlot * buttons + 7.dp * dividers) { sum, w -> sum + w + 4.dp }
-
-/** How many more round buttons fit in a bar that can be [room] long and has [taken] in use. */
-internal fun placesInBar(room: Dp, taken: Dp): Int =
-    ((room - taken - RoundingSpare) / BarSlot).toInt().coerceAtLeast(0)
-
-/** How many kinds get an icon of their own. If they don't all fit, the last place is for the button that opens the others. */
-internal fun kindsInBar(places: Int): Int {
-    val kinds = TargetType.entries.size
-    return if (places >= kinds) kinds else (places - 1).coerceAtLeast(0)
 }
