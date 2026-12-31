@@ -56,6 +56,13 @@ object ElementCodec {
                 .put("font", e.font).put("bold", e.bold).put("italic", e.italic)
                 .put("underline", e.underline).put("strike", e.strike).put("align", e.align)
                 .put("background", e.backgroundArgb ?: JSONObject.NULL)
+                .apply {
+                    if (e.lineSpacing != 1f) put("lineSpacing", e.lineSpacing.toDouble())
+                    if (e.wordSpacing != 0f) put("wordSpacing", e.wordSpacing.toDouble())
+                    if (e.letterSpacing != 0f) put("letterSpacing", e.letterSpacing.toDouble())
+                    if (e.snap) put("snap", true)
+                    if (e.lineHeight != 0f) put("lineHeight", e.lineHeight.toDouble())
+                }
             is ShapeElement -> o.put("type", "shape").put("shape", e.shape.name)
                 .put("stroke", e.strokeArgb).put("strokeWidth", e.strokeWidth.toDouble())
                 .put("fill", e.fillArgb ?: JSONObject.NULL).put("lineStyle", e.lineStyle)
@@ -170,6 +177,8 @@ object ElementCodec {
                 font = o.optString("font", "SANS"), bold = o.optBoolean("bold"), italic = o.optBoolean("italic"),
                 underline = o.optBoolean("underline"), strike = o.optBoolean("strike"), align = o.optString("align", "LEFT"),
                 backgroundArgb = if (o.isNull("background")) null else o.optInt("background"),
+                lineSpacing = o.optDouble("lineSpacing", 1.0).toFloat(), wordSpacing = o.optDouble("wordSpacing", 0.0).toFloat(),
+                letterSpacing = o.optDouble("letterSpacing", 0.0).toFloat(), snap = o.optBoolean("snap"), lineHeight = o.optDouble("lineHeight", 0.0).toFloat(),
             )
             "shape" -> ShapeElement(
                 id, cx, cy, w, h, rot,

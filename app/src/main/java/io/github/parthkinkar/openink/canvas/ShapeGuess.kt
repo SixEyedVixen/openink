@@ -212,7 +212,9 @@ object ShapeGuess {
             if (d < gap) { gap = d; from = i; to = j }
         }
         val out = path.subList(from, to + 1)
-        if (gap > 0.34f * diagonal(out)) return null
+        // The more is cut off, the closer the rest has to meet: an e's bar isn't a circle's loose end.
+        val cut = (from + n - 1 - to) / (n - 1f)
+        if (gap > (0.34f - 1.6f * cut).coerceAtLeast(0.1f) * diagonal(out)) return null
         val c = ShapePoint(out.map { it.x }.average().toFloat(), out.map { it.y }.average().toFloat())
         val turned = out.zipWithNext { a, b -> turn(a.x - c.x, a.y - c.y, b.x - c.x, b.y - c.y) }.sum()
         if (abs(turned) !in 280f..450f) return null

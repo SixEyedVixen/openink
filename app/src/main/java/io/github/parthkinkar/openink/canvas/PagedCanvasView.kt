@@ -791,6 +791,13 @@ class PagedCanvasView(context: Context) : InkSurfaceView(context) {
         return Tidy.Guide(tops[i] + g.first, g.spacing, tops[i] + g.last)
     }
 
+    override fun textGuideAt(docX: Float, docY: Float): TextGuide? {
+        val i = pageIndexAt(docY)
+        val page = pages.getOrNull(i)?.page?.takeIf { it.pdf == null } ?: return null
+        val g = PagePainter.textGuide(page.style, page = true, nearY = docY) ?: return null
+        return TextGuide(tops[i] + g.first, g.spacing, tops[i] + g.last, lefts[i], g.columnStep)
+    }
+
     override fun writingEdgeAt(docX: Float, docY: Float): Float? {
         val i = pageIndexAt(docY)
         return pages.getOrNull(i)?.let { lefts[i] + it.page.style.width - 8f }

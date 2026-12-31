@@ -57,6 +57,18 @@ object PagePainter {
         else -> lineColor(style)
     }
 
+    /** What typed text can stand on: the lines of [printedLines] and the rows of dotted paper, and the columns of grids and dots. */
+    fun textGuide(style: PageStyle, page: Boolean, nearY: Float): TextGuide? {
+        if (style.template == PageTemplate.DOTTED) {
+            val step = style.spacing(DOT_SPACING)
+            val first = if (page) step else (floor(nearY / step) - 50) * step
+            val last = if (page) first + max(0f, floor((style.height - first) / step)) * step else first + 100 * step
+            return TextGuide(first, step, last, 0f, step)
+        }
+        val g = printedLines(style, page, nearY) ?: return null
+        return TextGuide(g.first, g.spacing, g.last, 0f, if (style.template == PageTemplate.GRID) g.spacing else 0f)
+    }
+
     /** A colour the user picked, or an automatic one (0). */
     private inline fun Int.orElse(automatic: () -> Int) = if (this != 0) this else automatic()
 

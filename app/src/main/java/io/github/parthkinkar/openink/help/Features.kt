@@ -104,7 +104,11 @@ object Features {
         Feature("Clear page", Topic.SELECT, "Removes everything on the page. You can undo it.", "delete everything, erase all, empty page, clean page, clear canvas", at(Spot.CLEAR)),
 
         // ---- Text, notes and pictures
-        Feature("Text box", Topic.OBJECTS, "Draw a box on the page and type.", "type, typing, keyboard, font, bigger text, font size, bold, italic, underline, write text", tool(ToolId.TEXT)),
+        Feature("Text box", Topic.OBJECTS, "Draw a box on the page and type. Tap a box with a finger to go on typing in it.", "type, typing, keyboard, font, bigger text, font size, bold, italic, underline, write text, narrower, wider, wrap, resize text box", tool(ToolId.TEXT)),
+        Feature("Google Fonts", Topic.OBJECTS, "Settings → Fonts, or More fonts in the text tool's font menu: almost 2,000 free fonts, previewed with your own words before you download one.", "download font, more fonts, handwriting font, typeface, font preview, lettering, calligraphy font", set("fonts_google")),
+        Feature("Your own fonts", Topic.OBJECTS, "Settings → Fonts, or More fonts in the text tool's font menu. Add a .ttf or .otf file. Works in tables too.", "import font, custom font, install font, typeface, ttf, otf, lettering", set("fonts_file")),
+        Feature("Line, word and letter spacing", Topic.OBJECTS, "On the text tool's ⚙ card, while typing or for new text boxes.", "line height, leading, kerning, tracking, double spaced, space between lines, space between words, space between letters", tool(ToolId.TEXT)),
+        Feature("Text on the paper's lines", Topic.OBJECTS, "Text tool, ⚙ card: Snap to lines. Typed text then stands on the ruled lines, grid or dots.", "snap to grid, snap to lines, align text, baseline, ruled paper, line up", tool(ToolId.TEXT)),
         Feature("Checkboxes in text", Topic.OBJECTS, "While typing in a text box, the checklist button adds boxes to tick.", "checklist, to do in note, tick box, bullet list", tool(ToolId.TEXT)),
         Feature("Stickers and elements", Topic.OBJECTS, "Its bar shows what you used, saved or copied lately: tap one to insert it. The button at the end, or two quick taps on the tool, opens the whole library. There, hold and drag one onto the page, or onto another one to rearrange. The star keeps it in Favourites, and its ⋮ renames, moves or deletes it.", "recent, recents, copied, library bar, rearrange stickers, reorder, delete sticker, favorite, sticker, library, elements, stamps, icons, svg, packs, callouts, badges, checkbox, labels", tool(ToolId.ELEMENTS)),
         Feature("Add to library", Topic.OBJECTS, "Circle something with the lasso, then More → Add to library. It stays there until you delete it.", "keep, reuse, own stickers, favourite drawing, save selection, element", tool(ToolId.LASSO)),
@@ -130,7 +134,7 @@ object Features {
         Feature("My templates", Topic.PAGES, "Make one from a page you wrote, a picture or a PDF page.", "own template, custom template, import template, save page as template, reuse page", at(Spot.SAVE_TEMPLATE)),
         Feature("Add a page", Topic.PAGES, "Pull up at the end of the last page, or tap Pages, then Add page.", "new page, insert page, more pages, next page, blank page", at(Spot.SLIM_PAGES)),
         Feature("Move, copy or delete pages", Topic.PAGES, "In the page manager: hold a page to drag it, or use its ⋮ menu.", "reorder pages, rearrange, duplicate page, delete page, sort pages, page organizer, thumbnails", at(Spot.PAGES)),
-        Feature("Pages bar", Topic.PAGES, "Tap Pages for page pictures beside the paper. Tap one to go there, ⋮ to insert, copy or delete, Add page at the end.", "compact pages, page thumbnails, sidebar, page strip, page pictures, left panel, quick page navigation", at(Spot.SLIM_PAGES)),
+        Feature("Pages bar", Topic.PAGES, "Tap Pages for page pictures beside the paper. Tap one to go there, hold it to see it larger, ⋮ to insert, copy or delete.", "compact pages, page thumbnails, sidebar, page strip, page pictures, left panel, quick page navigation, preview, peek, larger, enlarge, add page", at(Spot.SLIM_PAGES)),
         Feature("Fast scrolling", Topic.PAGES, "Scroll a little and a handle shows at the edge. Drag it to fly through a long notebook or PDF.", "scrollbar, scroll bar, scroll handle, thumb, long pdf, jump to page, scroll faster", set("notebooks_fast_scroll")),
         Feature("Bookmarks", Topic.PAGES, "Tap the ribbon beside the page number at the bottom; it shows when you scroll. Or use the page manager.", "mark page, favourite page, ribbon, save page, remember page", at(Spot.PAGES)),
         Feature("Infinite canvas", Topic.PAGES, "A notebook without pages that grows as you write: New, then Infinite canvas.", "whiteboard, endless page, unlimited, mind map, board, no pages", lib("HOME")),
@@ -186,6 +190,7 @@ object Features {
         Feature("Todoist sync", Topic.STUDY, "Your tasks also in Todoist.", "todoist, sync tasks, external to-do", set("todo_sync")),
         Feature("Focus timer", Topic.STUDY, "Focus sessions with breaks.", "pomodoro, study timer, countdown, stopwatch, clock, concentration", at(Spot.FOCUS)),
         Feature("Focus sounds", Topic.STUDY, "Rain, noise, waves and more, in the focus timer's card.", "white noise, rain, music, brown noise, binaural, ambient, lofi, background sound", at(Spot.FOCUS)),
+        Feature("Focus stats", Topic.STUDY, "Your focus time per day, notebook and task, with a calendar, a chart, a daily goal and a streak. Tap Stats beside Focus on Home, or on the focus timer.", "study time, statistics, history, calendar, streak, daily goal, hours studied, chart, journal", set("focus_stats")),
         Feature("Focus and break lengths", Topic.STUDY, "How long sessions and breaks last.", "timer length, 50 minutes, session length", set("focus_length")),
 
         // ---- Library

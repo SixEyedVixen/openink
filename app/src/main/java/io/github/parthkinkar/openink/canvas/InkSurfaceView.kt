@@ -725,7 +725,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             if (slide != 0f) canvas.translate(0f, -slide)
             inkCache.begin(scale, offsetX, offsetY)
             drawContent(canvas)
-            inkCache.end()
+            inkCache.end()?.let { wait -> removeCallbacks(moreInk); if (wait == 0L) postInvalidateOnAnimation() else postDelayed(moreInk, wait) }
             drawPassages(canvas)
             drawSearch(canvas)
             drawTextSelection(canvas)
@@ -746,8 +746,11 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         }
     }
 
+    /** Pictures of very full pages aren't all sharp yet (see [InkTiles]). */
+    private val moreInk: Runnable = Runnable { redraw() }
+
     /** Redraws the content layer (after any change to strokes or layout). */
-    protected fun redraw() = contentLayer.invalidate()
+    protected fun redraw(): Unit = contentLayer.invalidate()
 
     /** Redraw request from outside, e.g. when a picture finished loading. */
     fun refresh() = redraw()
@@ -981,9 +984,9 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
 
     // ---- Touch input -------------------------------------------------------------------------
 
-    private enum class Mode { IDLE, DRAW, ERASE, PAN, GUTTER_PAN, ZOOM, LASSO, MOVE, SCALE, ROTATE, SHAPE, TEXT_TAP, TEXT_DRAG, TEXT_HANDLE, LASER, BLOCKED, TABLE, LINE, HELD, SPACE, SHAPE_EDIT }
+    private enum class Mode { IDLE, DRAW, ERASE, PAN, GUTTER_PAN, ZOOM, LASSO, MOVE, SCALE, ROTATE, TEXT_WIDTH, SHAPE, TEXT_TAP, TEXT_DRAG, TEXT_HANDLE, LASER, BLOCKED, TABLE, LINE, HELD, SPACE, SHAPE_EDIT }
 
-    private val Mode.isSelecting get() = this == Mode.LASSO || this == Mode.MOVE || this == Mode.SCALE || this == Mode.ROTATE
+    private val Mode.isSelecting get() = this == Mode.LASSO || this == Mode.MOVE || this == Mode.SCALE || this == Mode.ROTATE || this == Mode.TEXT_WIDTH
 
     /** Modes where the pen or finger is doing something (a palm or extra finger mustn't turn it into a zoom). */
     private val Mode.isWorking get() = this == Mode.DRAW || this == Mode.ERASE || this == Mode.LASER || this == Mode.BLOCKED || this == Mode.LINE || this == Mode.HELD || this == Mode.SPACE || this == Mode.GUTTER_PAN || this == Mode.SHAPE_EDIT || isSelecting
@@ -1026,6 +1029,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!::brush.isInitialized) return false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && onTypedText(event.x, event.y)) return false
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             if (reveal.hover(null)) redraw()
             penEndedTyping = isStylus(event.getToolType(0)) && !viewOnly && crop == null && onPenAfterNote()
@@ -1126,6 +1130,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                 Mode.ZOOM -> moveZoom(event)
                 Mode.LASSO -> moveLasso(event)
                 Mode.MOVE, Mode.SCALE, Mode.ROTATE -> moveTransform(event)
+                Mode.TEXT_WIDTH -> moveTextWidth(event)
                 Mode.SHAPE -> moveShape(event)
                 Mode.TEXT_TAP, Mode.TEXT_DRAG -> moveTextTap(event)
                 Mode.TEXT_HANDLE -> moveTextHandle(event)
@@ -2718,11 +2723,12 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         val lineMarks = line != null && InkOrder.isHighlighter(line)
         val (marks, pen) = regions.map { r -> r.key to r.shown.partition(InkOrder::isHighlighter) }
             .let { parts -> parts.map { it.first to it.second.first } to parts.map { it.first to it.second.second } }
+        val total = regions.sumOf { it.shown.size }
         if (lineMarks || marks.any { it.second.isNotEmpty() }) InkOrder.highlights(canvas, dark) {
-            for ((key, strokes) in marks) inkCache.draw(canvas, "h|$key", strokes, scale, toScreen)
+            for ((key, strokes) in marks) inkCache.draw(canvas, "h|$key", strokes, scale, toScreen, total)
             if (lineMarks) renderer.draw(canvas, lineShown!!, toScreen)
         }
-        for ((key, strokes) in pen) inkCache.draw(canvas, key, strokes, scale, toScreen)
+        for ((key, strokes) in pen) inkCache.draw(canvas, key, strokes, scale, toScreen, total)
         if (line != null && !lineMarks) renderer.draw(canvas, lineShown!!, toScreen)
     }
 
@@ -3363,6 +3369,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                 }
             }
             Mode.MOVE, Mode.SCALE, Mode.ROTATE -> endTransform(commit = true)
+            Mode.TEXT_WIDTH -> endTextWidth(commit = true)
             Mode.PAN, Mode.GUTTER_PAN -> {
                 val canceled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (event.flags and MotionEvent.FLAG_CANCELED) != 0
                 if (mode == Mode.PAN && !canceled) tapTape(event)
@@ -3417,6 +3424,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             Mode.ERASE -> endErase(cancelled = true)
             Mode.LASSO -> cancelLasso()
             Mode.MOVE, Mode.SCALE, Mode.ROTATE -> endTransform(commit = false)
+            Mode.TEXT_WIDTH -> endTextWidth(commit = false)
             Mode.SHAPE -> endShape(commit = false)
             Mode.TEXT_HANDLE -> { mode = Mode.IDLE; onTextSelectionChanged() }
             Mode.LASER -> laserLayer.up(event.eventTime)
@@ -3629,7 +3637,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         redraw()
     }
 
-    private enum class Handle { MOVE, ROTATE, TOP_LEFT, TOP_RIGHT, BOTTOM_RIGHT, BOTTOM_LEFT }
+    private enum class Handle { MOVE, ROTATE, TOP_LEFT, TOP_RIGHT, BOTTOM_RIGHT, BOTTOM_LEFT, TEXT_LEFT, TEXT_RIGHT }
 
     /** Selection frame on screen, padded so handles sit just outside the ink. */
     private fun screenFrame(out: RectF) {
@@ -3642,6 +3650,13 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         val f = RectF().also(::screenFrame)
         val touch = HANDLE_TOUCH_DP * density
         fun near(px: Float, py: Float) = hypot(x - px, y - py) <= touch
+        // The sides of a text box, unless a corner is nearer (on a low box they're close together).
+        textSides()?.let { s ->
+            val left = hypot(x - s[0], y - s[1])
+            val right = hypot(x - s[2], y - s[3])
+            val corner = minOf(minOf(hypot(x - f.left, y - f.top), hypot(x - f.right, y - f.top)), minOf(hypot(x - f.right, y - f.bottom), hypot(x - f.left, y - f.bottom)))
+            if (minOf(left, right) <= minOf(touch, corner)) return if (left < right) Handle.TEXT_LEFT else Handle.TEXT_RIGHT
+        }
         return when {
             near(f.centerX(), f.top - ROTATE_HANDLE_DP * density) -> Handle.ROTATE
             near(f.left, f.top) -> Handle.TOP_LEFT
@@ -3653,7 +3668,93 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         }
     }
 
+    // Pulling a text box's side: it gets wider or narrower and its text wraps again, the letters stay as they are.
+
+    private class TextWidth(val key: String, val original: TextElement, val side: Int, val startX: Float)
+    private var textWidth: TextWidth? = null
+    private val textSidePoints = FloatArray(4)
+
+    /** Where the two side handles are on screen (left x, y, right x, y), if just one text box is selected. */
+    private fun textSides(): FloatArray? {
+        val item = selection.singleOrNull() ?: return null
+        val e = item.element as? TextElement ?: return null
+        val region = region(item.key, create = false) ?: return null
+        val a = Math.toRadians(e.rotation.toDouble())
+        val out = e.width / 2 + FRAME_PAD_DP * density / scale
+        val dx = (out * cos(a)).toFloat()
+        val dy = (out * sin(a)).toFloat()
+        val x = e.cx + region.originX
+        val y = e.cy + region.originY
+        textSidePoints[0] = x - dx; textSidePoints[1] = y - dy; textSidePoints[2] = x + dx; textSidePoints[3] = y + dy
+        docToScreen.mapPoints(textSidePoints)
+        return textSidePoints
+    }
+
+    /** A document point along the box's own width, from its centre. */
+    private fun alongText(e: TextElement, x: Float, y: Float, region: RegionAccess): Float {
+        val a = Math.toRadians(e.rotation.toDouble())
+        return ((x - region.originX - e.cx) * cos(a) + (y - region.originY - e.cy) * sin(a)).toFloat()
+    }
+
+    private fun beginTextWidth(side: Int) {
+        val item = selection.single()
+        val e = item.element as TextElement
+        val region = region(item.key, create = false) ?: return
+        textWidth = TextWidth(item.key, e, side, alongText(e, gestureStartX, gestureStartY, region))
+        mode = Mode.TEXT_WIDTH
+        redraw()
+        onSelectionChanged()
+    }
+
+    private fun moveTextWidth(event: MotionEvent) {
+        val t = textWidth ?: return
+        val index = event.findPointerIndex(activePointerId)
+        val region = region(t.key, create = false) ?: return
+        if (index < 0) return
+        val x = toDocX(event.getX(index))
+        val y = toDocY(event.getY(index))
+        if (!gestureMoved && hypot(x - gestureStartX, y - gestureStartY) * scale > TOUCH_SLOP_DP * density) gestureMoved = true
+        if (!gestureMoved) return
+        showTextWidth(t, t.original.let { e ->
+            val width = e.width + t.side * (alongText(e, x, y, region) - t.startX)
+            val doc = e.copy(cx = e.cx + region.originX, cy = e.cy + region.originY)
+            TextFit.widened(e, t.side, TextFit.onColumn(doc, t.side, width, textGuideAt(doc.cx, doc.cy - doc.height / 2 + 1f)))
+        })
+    }
+
+    private fun showTextWidth(t: TextWidth, e: TextElement) {
+        val region = region(t.key, create = false) ?: return
+        val i = region.elements.indexOfFirst { it.id == e.id }
+        if (i < 0) return
+        region.elements[i] = e
+        selection = listOf(Selected(t.key, element = e))
+        recomputeSelectionBounds()
+        redraw()
+    }
+
+    private fun endTextWidth(commit: Boolean) {
+        val t = textWidth ?: return
+        textWidth = null
+        val now = selection.singleOrNull()?.element as? TextElement
+        if (!commit || now == null) showTextWidth(t, t.original)
+        else if (now != t.original) ChangeSet().apply { removeElement(t.key, t.original); addElement(t.key, now) }.commit()
+        redraw()
+        onSelectionChanged()
+    }
+
+    /** The paper's lines a text box at a document point can stand on; null on paper without any. */
+    abstract fun textGuideAt(docX: Float, docY: Float): TextGuide?
+
+    /** The text box [id], if it's on the visible part of the page, with its region key. */
+    fun visibleText(id: String): Pair<String, TextElement>? =
+        regionsIn(toDocX(0f), toDocY(0f), toDocX(width.toFloat()), toDocY(height.toFloat()))
+            .firstNotNullOfOrNull { r -> r.elements.firstOrNull { it.id == id }?.let { it as? TextElement }?.let { r.key to it } }
+
+    /** Own fonts came or went: text boxes look different. */
+    fun fontsChanged() = redraw()
+
     private fun beginTransform(handle: Handle) {
+        if (handle == Handle.TEXT_LEFT || handle == Handle.TEXT_RIGHT) { beginTextWidth(if (handle == Handle.TEXT_LEFT) -1 else 1); return }
         live.reset()
         liveSizeScale = 1f
         liveAngle = 0f
@@ -3670,7 +3771,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             Handle.TOP_RIGHT -> { anchorX = b.left; anchorY = b.bottom }
             Handle.BOTTOM_RIGHT -> { anchorX = b.left; anchorY = b.top }
             Handle.BOTTOM_LEFT -> { anchorX = b.right; anchorY = b.top }
-            Handle.MOVE -> Unit
+            Handle.MOVE, Handle.TEXT_LEFT, Handle.TEXT_RIGHT -> Unit
         }
         startDistance = hypot(gestureStartX - anchorX, gestureStartY - anchorY).coerceAtLeast(0.01f)
         // Several shapes moved together line up with the rest, like one alone does.
@@ -3889,7 +3990,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             if (!itemBounds(item, r)) continue
             center[0] = r.centerX() + DUPLICATE_OFFSET_PT; center[1] = r.centerY() + DUPLICATE_OFFSET_PT
             val to = regionForNewStroke(center[0], center[1]) ?: from
-            val copy = ElementGeometry.transformed(e, from.originX, from.originY, shift, to.originX, to.originY).renewed(fresh)
+            val copy = ElementGeometry.transformed(e, from.originX, from.originY, shift, to.originX, to.originY).renewed(fresh).let { if (it is TextElement && it.snap) onLines(it, to) else it }
             ids[e.id] = copy.id
             homes[e.id] = to
             to.elements.add(copy)
@@ -4080,6 +4181,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             if (transform == null) { result[index] = item; continue }
             val to = target(transform, from)
             val moved = ElementGeometry.transformed(element, from.originX, from.originY, transform, to.originX, to.originY)
+                // Text that snaps to the paper's lines finds them again where it lands.
+                .let { if (it is TextElement && it.snap) onLines(it, to) else it }
             from.elements.remove(element)
             to.elements.add(moved)
             changes.removeElement(from.key, element)
@@ -4136,6 +4239,12 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         }
         changes.commit()
         setSelection(result.filterNotNull())
+    }
+
+    /** A text box in [region] put on the lines of the paper there. */
+    private fun onLines(e: TextElement, region: RegionAccess): TextElement {
+        val doc = e.copy(cx = e.cx + region.originX, cy = e.cy + region.originY)
+        return TextFit.snapped(doc, textGuideAt(doc.cx, doc.cy - doc.height / 2 + 1f)).let { it.copy(cx = it.cx - region.originX, cy = it.cy - region.originY) }
     }
 
     /**
@@ -4574,7 +4683,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             place.mapPoints(center)
             val to = regionForNewStroke(center[0], center[1]) ?: continue
             // A pasted object is a new object: give it a new id.
-            val placed = ElementGeometry.transformed(element, 0f, 0f, place, to.originX, to.originY).renewed(fresh)
+            val placed = ElementGeometry.transformed(element, 0f, 0f, place, to.originX, to.originY).renewed(fresh).let { if (it is TextElement && it.snap) onLines(it, to) else it }
             ids[element.id] = placed.id
             homes[element.id] = to
             to.elements.add(placed)
@@ -4975,6 +5084,17 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             for (i in 0..3) {
                 canvas.drawCircle(corners[i * 2], corners[i * 2 + 1], r, handleFill)
                 canvas.drawCircle(corners[i * 2], corners[i * 2 + 1], r, handleStroke)
+            }
+        }
+        if (mode == Mode.IDLE || mode == Mode.TEXT_WIDTH) textSides()?.let { s ->
+            val angle = selection.single().element!!.rotation
+            for (i in 0..1) {
+                val save = canvas.save()
+                canvas.rotate(angle, s[i * 2], s[i * 2 + 1])
+                frame.set(s[i * 2] - 3.5f * density, s[i * 2 + 1] - 10 * density, s[i * 2] + 3.5f * density, s[i * 2 + 1] + 10 * density)
+                canvas.drawRoundRect(frame, 3.5f * density, 3.5f * density, handleFill)
+                canvas.drawRoundRect(frame, 3.5f * density, 3.5f * density, handleStroke)
+                canvas.restoreToCount(save)
             }
         }
     }
@@ -5469,6 +5589,28 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
      * that tool back at once (true), so this very touch already writes with it.
      */
     var onPenAfterNote: () -> Boolean = { false }
+
+    /** The text box being typed in on the page, in document coordinates. */
+    var textInTyping: () -> TextElement? = { null }
+
+    /** A touch on it belongs to the text field over it (Compose hands touches on its border to the page as well). */
+    private fun onTypedText(sx: Float, sy: Float): Boolean {
+        val e = textInTyping() ?: return false
+        val a = Math.toRadians(-e.rotation.toDouble())
+        val dx = toDocX(sx) - e.cx
+        val dy = toDocY(sy) - e.cy
+        return abs(dx * cos(a) - dy * sin(a)) <= e.width / 2 && abs(dx * sin(a) + dy * cos(a)) <= e.height / 2
+    }
+    /** A finger that scrolls tapped away from the text box being typed in. */
+    var onTextTypingDone: () -> Unit = {}
+    /** A finger that scrolls tapped a text box: it's opened for typing, whatever the tool is. */
+    var onFingerOnText: (regionKey: String, box: TextElement) -> Unit = { _, _ -> }
+
+    /** The text box a finger tapped, unless something hides it there. */
+    private fun textUnderFinger(sx: Float, sy: Float): Pair<String, TextElement>? =
+        if (notesHidden || hasSelection() || tapeAt(sx, sy) != null) null
+        else textBoxAt(toDocX(sx), toDocY(sy))?.takeIf { !isHidden(it.second) && it.second.id != editingElementId }
+
     /** That touch: if it stays still it only finished the typing, and leaves no dot. */
     private var penEndedTyping = false
     private var panModeDown: StickyControlHit? = null
@@ -6252,9 +6394,9 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                 val dy = ly - e.cy
                 val tx = (dx * kotlin.math.cos(a) - dy * kotlin.math.sin(a)).toFloat() + e.width / 2 - TextMeasure.PAD
                 val ty = (dx * kotlin.math.sin(a) + dy * kotlin.math.cos(a)).toFloat() + e.height / 2 - TextMeasure.PAD
-                val layout = TextMeasure.layout(e, e.width)
+                val layout = TextMeasure.boxLayout(e, e.width)
                 if (ty < 0 || ty > layout.height) continue
-                val line = layout.getLineForVertical(ty.toInt())
+                val line = layout.getLineForVertical(ty)
                 val start = layout.getLineStart(line)
                 if (start > 0 && e.text[start - 1] != '\n') continue // a wrapped part of a longer line
                 val c = e.text.getOrNull(start)
@@ -6464,6 +6606,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(longPress)
                 val quick = event.eventTime - event.downTime < ViewConfiguration.getLongPressTimeout()
+                val hadTextSelection = textSelection != null // this tap only puts it away
                 if (mode == Mode.PAN && quick && !longPressMoved && hypot(event.x - longPressX, event.y - longPressY) <= ViewConfiguration.get(context).scaledTouchSlop) {
                     clearTextSelection()
                 }
@@ -6488,6 +6631,12 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                         stickyPaperAt(event.x, event.y)?.let { onFingerOnNote(it.key, it.note); return }
                     }
                     if (typing && edits) return // the tap away from the note only finished typing
+                    // Typing in a text box: a tap on another one goes on there, any other only finishes.
+                    if (edits && textInTyping() != null) {
+                        val other = textUnderFinger(event.x, event.y)
+                        if (other != null) onFingerOnText(other.first, other.second) else onTextTypingDone()
+                        return
+                    }
                 }
                 // A finger tap with the table tool (fingers scroll): pick a table, or type in a cell of the picked one.
                 if (mode == Mode.PAN && quick && tool == Tool.TABLE && !viewOnly &&
@@ -6503,7 +6652,20 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                     pdfLinkAt(event.x, event.y, LINK_FINGER_DP)?.let { onPdfLinkTap(it.link); return }
                     passageAt(event.x, event.y, LINK_FINGER_DP, writing = false)?.let { (key, note) -> onPassageTap(key, note); return }
                     // The linked things open the link as well as the badge does. Not under a hand that rests there while the pen writes.
-                    if (linksOpenAnywhere() && !panMoved && (viewOnly || panTapEdits)) linkedAt(event.x, event.y)?.let { (key, mark) -> onLinkMarkTap(key, mark, event.x, event.y); return }
+                    if (linksOpenAnywhere() && !panMoved && (viewOnly || panTapEdits)) linkedAt(event.x, event.y)?.let { (key, mark) ->
+                        endShapeEdit()
+                        onLinkMarkTap(key, mark, event.x, event.y)
+                        return
+                    }
+                    // A text box: type in it.
+                    if (!viewOnly && !panMoved && panTapEdits && !hadTextSelection) textUnderFinger(event.x, event.y)?.let { (key, box) ->
+                        val canceled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (event.flags and MotionEvent.FLAG_CANCELED) != 0
+                        if (canceled) return
+                        endShapeEdit()
+                        if (stickyStrokeTargets.isNotEmpty()) landInk()
+                        onFingerOnText(key, box)
+                        return
+                    }
                     // A shape: its dots and bar. A tap elsewhere puts it down.
                     if (!viewOnly && !panMoved && panTapEdits) {
                         val shape = if (notesHidden) null else shapeAt(toDocX(event.x), toDocY(event.y))

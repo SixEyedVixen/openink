@@ -64,6 +64,7 @@ internal fun WritingSettings(category: SettingsCategory, settings: AppSettings, 
             SettingsCategory.PEN_ERASER -> PenEraserSettings(settings, repo, highlightedId)
             SettingsCategory.HOVER_TAPS -> HoverTapsSettings(settings, repo, highlightedId)
             SettingsCategory.TABS_SCROLLING -> TabsScrollingSettings(settings, repo, highlightedId)
+            SettingsCategory.FONTS -> FontsSettings(highlightedId)
             SettingsCategory.HANDWRITING -> {
                 Box(Modifier.flashScrollTarget(highlightedId?.startsWith("hw_") == true)) { HandwritingSettingsCard(settings) }
                 // Switched off, the card itself says what switching it on does.

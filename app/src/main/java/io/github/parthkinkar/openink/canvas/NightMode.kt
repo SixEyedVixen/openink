@@ -45,7 +45,7 @@ object NightMode {
     /**
      * Pure black paper instead of dark grey (a setting; the open notebook's view sets it). It looks the
      * same as a notebook with black paper: the same dots and lines ([onBlack]), the same pen colours
-     * ([blackInks]), and nothing dimmed.
+     * ([blackInks]). Only filled objects stay dimmed ([fill]), or they would glare in the dark.
      */
     @Volatile var blackPaper = false
 
@@ -159,8 +159,8 @@ object NightMode {
     /** A fill so dark that it would vanish on the night page: it turns light, as black ink does. */
     private fun vanishes(argb: Int) = contrast(argb, PAPER_ARGB) < 1.35
 
-    /** How much of a fill's brightness stays: all of it for dark colours, 70% for bright ones (all of it on black paper, as there). */
-    private fun dim(argb: Int) = if (blackPaper) 1.0 else 1.0 - 0.3 * ((luminance(argb) - 0.15) / 0.35).coerceIn(0.0, 1.0)
+    /** How much of a fill's brightness stays: all of it for dark colours, 70% for bright ones, which would glare. */
+    private fun dim(argb: Int) = 1.0 - 0.3 * ((luminance(argb) - 0.15) / 0.35).coerceIn(0.0, 1.0)
 
     private fun scaled(argb: Int, by: Double) = argb(
         (argb ushr 24), ((argb shr 16 and 0xFF) * by).roundToInt(), ((argb shr 8 and 0xFF) * by).roundToInt(), ((argb and 0xFF) * by).roundToInt(),

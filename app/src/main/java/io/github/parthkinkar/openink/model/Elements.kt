@@ -78,7 +78,10 @@ data class ImageElement(
 /**
  * Typed text that wraps inside its box. [fontSize] is in points. Styling applies to the whole
  * box: [font] is a TextFont name (SANS, SERIF, …), [align] LEFT / CENTER / RIGHT / JUSTIFY,
- * [backgroundArgb] fills the box (null = none).
+ * [backgroundArgb] fills the box (null = none). [lineSpacing] is a multiple of the font's own line
+ * height; [wordSpacing] and [letterSpacing] are added, as parts of the font size. [font] can also be
+ * one of the user's own (see FontStore). [snap] = the text stands on the paper's lines: [lineHeight],
+ * the points from one line of text to the next, is then the paper's (0 = from [lineSpacing]).
  */
 data class TextElement(
     override val id: String,
@@ -95,10 +98,15 @@ data class TextElement(
     val strike: Boolean = false,
     val align: String = "LEFT",
     val backgroundArgb: Int? = null,
+    val lineSpacing: Float = 1f,
+    val wordSpacing: Float = 0f,
+    val letterSpacing: Float = 0f,
+    val snap: Boolean = false,
+    val lineHeight: Float = 0f,
     override val locked: Boolean = false,
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float) =
-        copy(cx = cx, cy = cy, width = width, height = height, rotation = rotation, fontSize = fontSize * scaleOf(width))
+        copy(cx = cx, cy = cy, width = width, height = height, rotation = rotation, fontSize = fontSize * scaleOf(width), lineHeight = lineHeight * scaleOf(width))
 
     private fun scaleOf(newWidth: Float) = if (width > 0f) newWidth / width else 1f
 }

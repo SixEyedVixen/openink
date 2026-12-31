@@ -129,6 +129,24 @@ class ShapeGuessTest {
         assertNull("only half a head", guess(way(0f to 0f, 150f to 0f, 125f to -20f)))
     }
 
+    /** Letters with a loop in them, in one stroke. */
+    @Test fun lettersStayLetters() {
+        fun arc(cx: Float, cy: Float, rx: Float, ry: Float, from: Float, sweep: Float) = (0..60).map { ((from + sweep * it / 60) * PI / 180).let { a -> ShapePoint(cx + rx * cos(a).toFloat(), cy + ry * sin(a).toFloat()) } }
+        val letters = mapOf(
+            "e" to way(-45f to 0f, 45f to 0f) + arc(0f, 0f, 45f, 50f, 0f, -310f),
+            "a flat e" to way(-40f to 12f, 42f to -12f) + arc(0f, 0f, 45f, 45f, -15f, -290f),
+            "a" to arc(0f, 0f, 45f, 45f, -40f, -320f) + way(45f to -40f, 45f to 45f, 60f to 50f),
+            "d" to arc(0f, 0f, 45f, 45f, -40f, -320f) + way(45f to -130f, 45f to 45f),
+            "b" to way(-45f to -130f, -45f to 45f) + arc(0f, 0f, 45f, 45f, 180f, 350f),
+            "p" to way(-45f to -45f, -45f to 130f, -45f to 0f) + arc(0f, 0f, 45f, 45f, 180f, 340f),
+            "9" to arc(0f, 0f, 45f, 45f, -30f, -330f) + way(45f to 0f, 40f to 120f),
+            "6" to way(30f to -110f, -20f to -70f, -45f to 0f) + arc(0f, 0f, 45f, 45f, 180f, -350f),
+            "a spiral" to (0..150).map { (it / 150f).let { t -> ((t * 720f) * PI / 180).let { a -> ShapePoint((10f + 50f * t) * cos(a).toFloat(), (10f + 50f * t) * sin(a).toFloat()) } } },
+        )
+        val wrong = letters.flatMap { (name, points) -> (1L..20L).mapNotNull { seed -> guess(hand(seed, points, 2f))?.let { "$name: ${it.shape}" } } }
+        assertEquals(emptyMap<String, Int>(), wrong.groupingBy { it }.eachCount())
+    }
+
     @Test fun writingStaysWriting() {
         assertNull("small", guess(round(10f, 10f, 0f, 360f)))
         assertNull("an s", guess((0..60).map { ShapePoint(40f * sin(it / 60f * 6.28f), it * 2f) }))

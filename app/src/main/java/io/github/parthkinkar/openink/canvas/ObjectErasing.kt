@@ -97,7 +97,7 @@ object ObjectErasing {
         fun ly(x: Float, y: Float) = (x - e.cx) * s + (y - e.cy) * c + oy
         val p = floatArrayOf(lx(ax, ay), ly(ax, ay), lx(bx, by), ly(bx, by))
 
-        val layout = TextMeasure.layout(e, e.width)
+        val layout = TextMeasure.boxLayout(e, e.width)
         val touched = ArrayList<IntRange>()
         val rect = RectF()
         for (word in Regex("\\S+").findAll(e.text)) {

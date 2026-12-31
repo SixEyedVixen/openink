@@ -81,7 +81,10 @@ is about 47 MB; AI models are separate, optional downloads.
   picked and a dropper that takes one from the page. Lines and fills of shapes and tables also have an opacity
 - **Text boxes typed right on the page**: draw a box and type (or write into it with the
   stylus), with fonts, any size, bold, italic, underline, strikethrough, alignment, colour and
-  background
+  background. Tap a box with a finger to go on typing, whatever tool you hold. Pull a side to make it wider or narrower and the words wrap again. Set the space
+  between lines, words and letters, let the text stand on the paper's lines, grid or dots, and add
+  your own fonts (`.ttf`, `.otf`), which work in tables too. **Google Fonts** has almost 2,000 free ones: search
+  them, see your own words in each, and download the ones you like for use offline (Settings → Fonts)
 - **Lasso** (freehand or rectangle; with **Select on touch** it picks everything it so much as touches): move, resize, rotate (with a live slider), flip horizontally or
   vertically (typed text stays readable), duplicate, recolour, change thickness, pen or line style
   (dashed, dotted), line up, bring to front or back, lock (the lasso then passes it by, unless **Lock** in its bar is on), copy, cut, paste, delete. It can pick only some kinds of things, such as only handwriting. A short bar beside what you picked, with similar actions grouped in small menus
@@ -191,7 +194,7 @@ is about 47 MB; AI models are separate, optional downloads.
 - **Pictures**: insert from the gallery, then move, resize, rotate and crop them, and give them a
   border, rounded corners or transparency
 - **Pages bar**: tap Pages for page pictures beside the paper. Tap one to go there; the bar follows
-  the page you're on. ⋮ under a picture inserts, copies, bookmarks or deletes that page or changes its
+  the page you're on. Hold a picture, or hover the pen above it, to see the page larger. ⋮ under a picture inserts, copies, bookmarks or deletes that page or changes its
   template, and Add page puts a new one at the end. By [ankitchanki](https://github.com/ankitchanki)
 - **Page organizer**: thumbnails of every page; drag to reorder, insert, duplicate, delete,
   bookmark, and select several at once
@@ -259,6 +262,12 @@ is about 47 MB; AI models are separate, optional downloads.
   forest birds, stream, fireplace, café, night crickets and train. Or add your own audio files
   (MP3, WAV, FLAC, OGG, M4A). Sounds play during focus only and pause for breaks, for other apps'
   audio and when headphones are unplugged
+- **Focus stats** (**Stats** at the top of Home or on the timer card, or Settings → Focus): your focus time today, this
+  week, this month and in total, a streak, a calendar with a stronger colour for more focus time, a
+  chart per week or month, and the time per notebook and linked task. Tap a day for its sessions,
+  delete one, or add time you studied away from the tablet. Optional daily goal; copy or share a
+  day, week or month as text for a journal. Stopping early keeps the time, but isn't a session.
+  Works offline, and syncs through your own Drive if you use it
 - **Links and graph**: link anything you pick with the lasso, or a text box, to a page or a place in this notebook, to
   another notebook, or to a web or email address; a tap anywhere on it opens the link, with a way back, and holding it changes or removes the link. Linked ink can have a blue border along it instead of a box around it. Links to pages and
   addresses also work in an exported PDF. The library's **Graph** page draws your notebooks and
@@ -273,16 +282,17 @@ is about 47 MB; AI models are separate, optional downloads.
   the list as text
 - **Night mode**: a moon button shows paper, ink and imported PDFs dark, on dark grey or pure black (Settings → Appearance).
   Colours that read well on dark paper stay exactly as you picked them, dark ones are lightened;
-  sticky notes, tables and other filled boxes keep their colour, dimmed. Pure black looks just like
-  a notebook with black paper. Dark PDF pages stay as they are. Saved colours don't change
+  sticky notes, tables and other filled boxes keep their colour, dimmed. On pure black, lines and
+  pen colours look like those of a notebook with black paper. Dark PDF pages stay as they are. Saved
+  colours don't change
 - **Reopens where you left off**: every notebook and canvas remembers its position, zoom and
   zoom lock on this tablet
 - **Finger taps**: tap the page with two fingers to undo and with three to redo, or give them another
   job (last tool, eraser, night mode, nothing). Some tablets keep three-finger touches for their own
   gestures; switch those off in Android's settings to use them here
 - **Button names**: hold the pen just above a button in a notebook to see what it does
-- **Hover previews**: hold the pen just above a notebook in the library, or a page in the page manager,
-  to see it larger
+- **Hover previews**: hold the pen just above a notebook in the library, a page in the page manager
+  or a picture in the Pages bar, to see it larger
 - **More for a hovering pen**: a dot shows the ink's colour and width, or the eraser's size, before you touch the
   page. If you turn them on in Settings: hovering over a tool shows its settings bar, and hovering over
   Back shows your recent and all notebooks to jump to. Each has its own switch, and a slider sets the wait
@@ -315,7 +325,7 @@ Openink works fully offline and doesn't need an account. It has no ads, and no a
 of its own.
 Google features (Drive sync, handwriting recognition) and Todoist sync are optional: off by default,
 and nothing is sent anywhere by Openink unless you turn them on. Disconnecting keeps your notes, on the device and in
-Drive. AI models (and the list of them) come from Hugging Face only when you tap Download (or Find more models), and summaries and
+Drive. AI models (and the list of them) come from Hugging Face only when you tap Download (or Find more models), fonts come from Google Fonts only when you browse them, and summaries and
 explanations are written on the tablet. Only if you add your own Claude or Gemini key and choose it is
 the text you summarise or explain sent to that company. Full details: [privacy policy](PRIVACY.md).
 
