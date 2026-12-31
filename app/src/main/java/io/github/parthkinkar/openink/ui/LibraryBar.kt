@@ -101,7 +101,7 @@ internal fun LibraryBar(
                     // Back on the bar: they changed their mind.
                     if (dropped && at != null && !bar.contains(at)) onDrop(item, at)
                 },
-            ).alpha(if (dragged?.first?.id == item.id) 0.35f else 1f).hoverName(item.name).size(34.dp).clip(shape).background(c.field).border(1.dp, c.outline, shape)
+            ).alpha(if (dragged?.first?.id == item.id) 0.35f else 1f).hoverName(item.name).size(34.dp).clip(shape).background(ELEMENT_PAPER).border(1.dp, c.outline, shape)
                 .clickable { onInsert(item) }.semantics { contentDescription = "Insert ${item.name}" },
         ) { thumb(item, Modifier.fillMaxSize().padding(4.dp)) }
     }

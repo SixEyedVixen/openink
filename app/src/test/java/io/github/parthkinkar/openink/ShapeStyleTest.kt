@@ -146,4 +146,23 @@ class ShapeStyleTest {
         assertEquals(2, placeAfter(0, 70f, 34f, 4)); assertEquals(0, placeAfter(2, -500f, 34f, 4)); assertEquals(3, placeAfter(2, 500f, 34f, 4)); assertEquals(1, placeAfter(1, 12f, 34f, 4))
         assertEquals("not laid out yet", 1, placeAfter(1, 50f, 0f, 4))
     }
+
+    @Test fun aShapeWithoutABorderIsOnlyItsFill() {
+        val start = ShapeStyles()
+        val red = 0xFFFF0000.toInt()
+        val from = start.of(ShapeKind.RECTANGLE)
+        val filled = from.coloured { withFill(red) }
+        val bare = filled.coloured { withStroke(null) }
+        assertEquals(0, bare.strokeArgb ushr 24); assertEquals(red, bare.fillArgb)
+        val next = start.changed(ShapeKind.RECTANGLE, from, bare)
+        assertEquals(bare, next.of(ShapeKind.RECTANGLE))
+        assertTrue(ShapeOutlines.borderless(next.of(ShapeKind.RECTANGLE).shape(ShapeKind.RECTANGLE, "s", 0f, 0f, 40f, 30f)))
+        // A line has nothing but its line, so it's never drawn without one.
+        assertEquals(from.strokeArgb, next.of(ShapeKind.LINE).shape(ShapeKind.LINE, "l", 0f, 0f, 40f, 12f).strokeArgb)
+        // Without memory the next one starts with a border again.
+        assertEquals(from, next.drawn(ShapeKind.RECTANGLE).of(ShapeKind.RECTANGLE))
+        // Taking the fill away brings the border back, and no border without a fill takes the colour as the fill.
+        assertEquals(from.strokeArgb, bare.coloured { withFill(null) }.strokeArgb)
+        assertEquals(from.strokeArgb, from.coloured { withStroke(null) }.fillArgb)
+    }
 }

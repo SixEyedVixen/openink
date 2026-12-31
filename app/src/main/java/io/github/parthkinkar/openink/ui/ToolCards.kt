@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import io.github.parthkinkar.openink.canvas.ShapeColours
 import io.github.parthkinkar.openink.canvas.EraserMode
 import io.github.parthkinkar.openink.canvas.EraserSize
 import io.github.parthkinkar.openink.canvas.LineStyle
@@ -520,6 +521,8 @@ internal fun EraserCardContent(
     backToPen: Boolean, onBackToPen: (Boolean) -> Unit,
     filter: TargetFilter, onFilter: (TargetFilter) -> Unit,
     clearLabel: String, onClear: () -> Unit,
+    layerScope: io.github.parthkinkar.openink.model.LayerScope? = null,
+    onLayerScope: (io.github.parthkinkar.openink.model.LayerScope) -> Unit = {},
 ) {
     var confirm by remember { mutableStateOf(false) }
     val blue = Color(0xFF3B5BDB)
@@ -542,6 +545,10 @@ internal fun EraserCardContent(
     }
     CardDivider()
     TargetFilterBlock("What it erases", filter, onFilter, TargetFilter.ERASER_START, TargetFilter.ERASER_PRESETS, off = TargetFilter.ERASER_DEFAULT)
+    if (layerScope != null) {
+        CardDivider()
+        LayerScopeControl(layerScope, onLayerScope)
+    }
     CardHint(
         when {
             filter.mask and TargetFilter.PROTECTED.mask != 0 -> "Pictures, tables and sticky notes that are switched on go whole as soon as the eraser touches them. You can undo this."
@@ -562,7 +569,8 @@ internal fun EraserCardContent(
     if (confirm) {
         ConfirmDialog(
             title = "$clearLabel?",
-            message = "All ink and objects on it will be removed. You can undo this.",
+            message = if (layerScope != null) "Ink and objects on every visible, unlocked layer will be removed, regardless of eraser scope. Hidden and locked layers are kept. You can undo this."
+                else "All ink and objects on it will be removed. You can undo this.",
             confirmLabel = "Clear",
             onConfirm = { onClear(); confirm = false },
             onDismiss = { confirm = false },
@@ -580,6 +588,8 @@ internal fun LassoCardContent(
     filter: TargetFilter, onFilter: (TargetFilter) -> Unit,
     canPaste: Boolean, onPaste: () -> Unit,
     onOpenClipboard: () -> Unit,
+    layerScope: io.github.parthkinkar.openink.model.LayerScope? = null,
+    onLayerScope: (io.github.parthkinkar.openink.model.LayerScope) -> Unit = {},
 ) {
     val c = Oi.colors
     PreviewWell {
@@ -613,8 +623,13 @@ internal fun LassoCardContent(
         TitleTile("Rectangle", "Drag a box", mode == SelectMode.RECTANGLE, Modifier.weight(1f)) { onMode(SelectMode.RECTANGLE) }
     }
     SwitchRow("Select on touch", "Picks up everything the loop touches, even a little", on = touch, onChange = onTouch)
-    SwitchRow("Lock", "Picks up locked things too, so you can unlock them", on = locked, onChange = onLocked)
+    SwitchRow("Pick up locked things", if (layerScope == null) "So you can change or unlock them"
+        else "Individual objects only; hidden or locked layers stay protected", on = locked, onChange = onLocked)
     TargetFilterBlock("What it picks up", filter, onFilter, TargetFilter.LASSO_DEFAULT, TargetFilter.LASSO_PRESETS)
+    if (layerScope != null) {
+        CardDivider()
+        LayerScopeControl(layerScope, onLayerScope)
+    }
     CardButton("Paste at centre", Sym.ContentPaste, CardButtonKind.Secondary, enabled = canPaste, onClick = onPaste)
     CardButton("Open clipboard history", Sym.ContentPaste, CardButtonKind.Link, onClick = onOpenClipboard)
     CardHint("Tip: long-press empty paper to paste at a spot, or long-press a picture or sticky note to select it.")
@@ -660,6 +675,15 @@ internal fun ShapeKindIcon(kind: ShapeKind, tint: Color, size: Dp = 20.dp) {
             ShapeKind.LINE -> drawLine(tint, Offset(s * 0.2f, s * 0.25f), Offset(s * 0.8f, s * 0.75f), line, cap = StrokeCap.Round)
             ShapeKind.RECTANGLE -> drawRoundRect(tint, Offset(s * 0.14f, s * 0.2f), Size(s * 0.72f, s * 0.6f), CornerRadius(1.5.dp.toPx()), style = Stroke(line))
             ShapeKind.ELLIPSE -> drawCircle(tint, s * 0.34f, style = Stroke(line))
+            // Smaller heads than on the page: those would meet in the middle.
+            ShapeKind.DOUBLE_ARROW -> {
+                val head = s * 0.17f
+                drawLine(tint, Offset(s * 0.12f, s / 2), Offset(s * 0.88f, s / 2), line, cap = StrokeCap.Round)
+                for (side in listOf(-head, head)) {
+                    drawLine(tint, Offset(s * 0.12f, s / 2), Offset(s * 0.12f + head, s / 2 + side), line, cap = StrokeCap.Round)
+                    drawLine(tint, Offset(s * 0.88f, s / 2), Offset(s * 0.88f - head, s / 2 + side), line, cap = StrokeCap.Round)
+                }
+            }
             // Heads on two ends only: with four this small it looks like "move".
             ShapeKind.AXES_2D -> {
                 val x = s * 0.36f
@@ -685,13 +709,14 @@ internal fun ShapeKindIcon(kind: ShapeKind, tint: Color, size: Dp = 20.dp) {
 }
 
 /** Draws a shape kind around the middle, in a space of 2 [hw] × 2 [hh] pixels. */
-private fun DrawScope.drawShapeKind(kind: ShapeKind, color: Color, hw: Float, hh: Float, line: Float, style: PathEffect? = null) {
+private fun DrawScope.drawShapeKind(kind: ShapeKind, color: Color, hw: Float, hh: Float, line: Float, style: PathEffect? = null, fill: Color? = null) {
     for (o in ShapeOutlines.of(kind, hw, hh, line)) {
         val path = Path()
         o.parts.flatten().forEachIndexed { i, q ->
             if (i == 0) path.moveTo(center.x + q.x, center.y + q.y) else path.lineTo(center.x + q.x, center.y + q.y)
         }
         if (o.closed) path.close()
+        if (o.closed && fill != null) drawPath(path, fill)
         val dashes = if (o.hidden) PathEffect.dashPathEffect(floatArrayOf(line * 0.8f, line * 1.8f)) else style
         drawPath(path, color, style = Stroke(if (o.hidden) line * 0.75f else line, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = dashes))
     }
@@ -700,7 +725,7 @@ private fun DrawScope.drawShapeKind(kind: ShapeKind, color: Color, hw: Float, hh
 /** Kinds that look right wider than high. */
 private val WideIcons = setOf(
     ShapeKind.TRIANGLE, ShapeKind.DIAMOND, ShapeKind.PARALLELOGRAM, ShapeKind.TRAPEZOID,
-    ShapeKind.BLOCK_ARROW, ShapeKind.CURVE, ShapeKind.POLYLINE,
+    ShapeKind.BLOCK_ARROW, ShapeKind.CURVE, ShapeKind.POLYLINE, ShapeKind.SEMICIRCLE,
 )
 
 /** The shape kinds on the bar until the user changes them. */
@@ -832,23 +857,26 @@ internal fun TextCardContent(
 
 private fun argbOf(c: Color): Int = android.graphics.Color.argb((c.alpha * 255).roundToInt(), (c.red * 255).roundToInt(), (c.green * 255).roundToInt(), (c.blue * 255).roundToInt())
 
-/** "No colour": an empty ring crossed out (text background, table fill). */
+/** "No colour": an empty ring crossed out (text background, table and shape fill). */
 @Composable
-internal fun NoColourDot(selected: Boolean, size: Dp = 28.dp, onClick: () -> Unit) {
+internal fun NoColourDot(selected: Boolean, size: Dp = 28.dp, label: String = "No colour", onClick: () -> Unit) {
     val c = Oi.colors
     val shape = CircleShape
     Box(
         Modifier.size(size).clip(shape)
             .then(if (selected) Modifier.background(c.primarySoft).border(1.5.dp, c.primary, shape) else Modifier)
             .clickable(onClick = onClick)
-            .semantics { contentDescription = "No colour" },
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
-    ) {
-        Canvas(Modifier.size(size * 0.78f)) {
-            val r = this.size.minDimension / 2 - 1.dp.toPx()
-            drawCircle(c.textMuted, r, style = Stroke(1.5.dp.toPx()))
-            drawLine(c.textMuted, Offset(center.x - r * 0.7f, center.y + r * 0.7f), Offset(center.x + r * 0.7f, center.y - r * 0.7f), 1.5.dp.toPx())
-        }
+    ) { NoColourIcon(c.textMuted, size * 0.78f) }
+}
+
+@Composable
+internal fun NoColourIcon(tint: Color, size: Dp) {
+    Canvas(Modifier.size(size)) {
+        val r = this.size.minDimension / 2 - 1.dp.toPx()
+        drawCircle(tint, r, style = Stroke(1.5.dp.toPx()))
+        drawLine(tint, Offset(center.x - r * 0.7f, center.y + r * 0.7f), Offset(center.x + r * 0.7f, center.y - r * 0.7f), 1.5.dp.toPx())
     }
 }
 

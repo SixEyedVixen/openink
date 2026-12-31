@@ -29,12 +29,17 @@ object ObjectErasing {
 
     /** The shape's outline as ink strokes (an arrow is two: the line and its head), of the moment it was drawn. */
     fun shapeAsInk(e: ShapeElement): List<Stroke> {
+        // Only a fill: it has no line that could stay.
+        if (ShapeOutlines.borderless(e)) return emptyList()
         val lines = samples(e)
         val brushes = lines.map { it.first }.distinct().associateWith { Brushes.shapeBrush(e.strokeArgb, e.strokeWidth, it) }
         return lines.mapNotNull { (line, points) ->
             val batch = MutableStrokeInputBatch()
             points.forEachIndexed { i, (x, y) -> batch.add(StrokeInput.create(x = x, y = y, elapsedTimeMillis = i * SAMPLE_MS, toolType = InputToolType.TOUCH)) }
-            runCatching { Stroke(brushes.getValue(line), batch) }.getOrNull()?.also { InkMarks.set(it, e.moment) }
+            runCatching { Stroke(brushes.getValue(line), batch) }.getOrNull()?.also {
+                InkMarks.set(it, e.moment)
+                InkMarks.setLayer(it, e.layerId)
+            }
         }
     }
 

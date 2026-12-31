@@ -6,8 +6,11 @@ import io.github.parthkinkar.openink.audio.InkMarkBlock
 import io.github.parthkinkar.openink.canvas.CellAnchor
 import io.github.parthkinkar.openink.canvas.CellInk
 import io.github.parthkinkar.openink.canvas.InkCellBlock
+import io.github.parthkinkar.openink.canvas.InkLayerBlock
 import io.github.parthkinkar.openink.canvas.InkLinkBlock
+import io.github.parthkinkar.openink.canvas.InkLockBlock
 import io.github.parthkinkar.openink.canvas.Tables
+import io.github.parthkinkar.openink.model.NOTES_LAYER_ID
 import io.github.parthkinkar.openink.model.TableElement
 import io.github.parthkinkar.openink.storage.ElementCodec
 import org.junit.Assert.*
@@ -153,17 +156,40 @@ class CellInkTest {
             assertEquals(dates.count { it != 0L }, InkDateBlock.read(data).size)
             assertEquals(mapOf(0 to a, 2 to b, 3 to a), InkCellBlock.read(data))
         }
-        // Links come first, where versions that don't know tables look for them. Test versions wrote them last.
+        // Links, layers and locks come first, where versions that don't know tables look for them.
         val links = listOf(null, "l", "l", null)
-        for (cellsFirst in listOf(false, true)) {
+        val layers = listOf(NOTES_LAYER_ID, NOTES_LAYER_ID, "highlights", NOTES_LAYER_ID)
+        val locks = listOf(false, true, false, true)
+        for (withLinks in listOf(true, false)) for (withLayers in listOf(true, false)) for (withLocks in listOf(true, false)) {
             val out = ByteArrayOutputStream(); val to = DataOutputStream(out)
-            if (cellsFirst) InkCellBlock.write(to, cells)
-            InkLinkBlock.write(to, links)
-            if (!cellsFirst) InkCellBlock.write(to, cells)
+            if (withLinks) InkLinkBlock.write(to, links)
+            if (withLayers) InkLayerBlock.write(to, layers)
+            if (withLocks) InkLockBlock.write(to, locks)
+            InkCellBlock.write(to, cells)
             to.write(7)
             val data = DataInputStream(ByteArrayInputStream(out.toByteArray()))
-            assertEquals(mapOf(1 to "l", 2 to "l") to mapOf(0 to a, 2 to b, 3 to a), InkCellBlock.readWithLinks(data))
+            assertEquals(if (withLinks) mapOf(1 to "l", 2 to "l") else emptyMap<Int, String>(), InkLinkBlock.read(data))
+            assertEquals(if (withLayers) mapOf(2 to "highlights") else emptyMap<Int, String>(), InkLayerBlock.read(data, 4))
+            assertEquals(if (withLocks) setOf(1, 3) else emptySet<Int>(), InkLockBlock.read(data))
+            assertEquals(mapOf(0 to a, 2 to b, 3 to a), InkCellBlock.read(data))
             assertEquals("the next part is still there", 7, data.read())
+        }
+        // Test versions wrote them before the links, or right after them and before the locks.
+        for (first in listOf(true, false)) for (withLinks in listOf(true, false)) for (withLocks in listOf(true, false)) {
+            val out = ByteArrayOutputStream(); val to = DataOutputStream(out)
+            if (first) InkCellBlock.write(to, cells)
+            if (withLinks) InkLinkBlock.write(to, links)
+            if (!first) InkCellBlock.write(to, cells)
+            if (withLocks) InkLockBlock.write(to, locks)
+            to.writeInt(7)
+            val data = DataInputStream(ByteArrayInputStream(out.toByteArray()))
+            val (readLinks, readCells) = InkCellBlock.readWithLinks(data)
+            assertEquals(if (withLinks) mapOf(1 to "l", 2 to "l") else emptyMap<Int, String>(), readLinks)
+            assertEquals(mapOf(0 to a, 2 to b, 3 to a), readCells)
+            assertTrue(InkLayerBlock.read(data, 4).isEmpty())
+            assertEquals(if (withLocks) setOf(1, 3) else emptySet<Int>(), InkLockBlock.read(data))
+            assertTrue(InkCellBlock.read(data).isEmpty())
+            assertEquals("the next part is still there", 7, data.readInt())
         }
         // Nothing to save, nothing written: files without tables stay as they were. A cut-off block is no error.
         assertEquals(0, file(List(2) { null }, List(2) { 0L }, List(2) { null }).size)

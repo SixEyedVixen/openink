@@ -25,6 +25,13 @@ data class ShapeStyle(
     /** The origin can be moved: a single quadrant always starts in its corner. */
     fun originMoves(kind: ShapeKind) = kind in AXES && (kind == ShapeKind.AXES || allRays(kind))
 
+    /** With another border or fill, or without one of them (see [ShapeColours]). */
+    fun coloured(change: ShapeColours.() -> ShapeColours): ShapeStyle = ShapeColours(strokeArgb, fillArgb).change().let { copy(strokeArgb = it.stroke, fillArgb = it.fill) }
+
+    /** Without a border only what has a fill can be seen: any other [kind] gets its line back. */
+    fun visible(kind: ShapeKind): ShapeStyle =
+        if (strokeArgb ushr 24 == 0 && (fillArgb == null || !ShapeOutlines.fillable(kind))) copy(strokeArgb = ShapeStyles.opaque(strokeArgb)) else this
+
     /** This style with whatever differs between [from] and [to]. */
     fun changed(from: ShapeStyle, to: ShapeStyle) = ShapeStyle(
         if (from.strokeArgb != to.strokeArgb) to.strokeArgb else strokeArgb,
@@ -39,7 +46,7 @@ data class ShapeStyle(
     /** A new [kind] with this style, its box centred at ([cx], [cy]). */
     fun shape(kind: ShapeKind, id: String, cx: Float, cy: Float, width: Float, height: Float, rotation: Float = 0f): ShapeElement {
         val e = ShapeElement(
-            id, cx, cy, width, height, rotation, kind, strokeArgb, strokeWidth,
+            id, cx, cy, width, height, rotation, kind, visible(kind).strokeArgb, strokeWidth,
             fillArgb.takeIf { ShapeOutlines.fillable(kind) }, lineStyle.name,
             cornerRadius = if (kind == ShapeKind.RECTANGLE) cornerRadius else 0f,
         )
@@ -139,7 +146,7 @@ data class ShapeStyles(
         return usual.copy(
             strokeArgb = opaque(usual.strokeArgb) and 0xFFFFFF or (nextAlpha shl 24), fillArgb = nextFill,
             cornerRadius = its.cornerRadius, origin = its.origin, allRays = its.allRays,
-        )
+        ).visible(kind)
     }
 
     /** What the bar and the settings show while [e] is being changed: its own look, unless new ones of its kind follow it anyway. */

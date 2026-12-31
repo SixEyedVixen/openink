@@ -72,9 +72,9 @@ internal fun pinned(pins: List<ShapeKind>, kind: ShapeKind): List<ShapeKind> = w
 internal val ShapePages: List<Pair<String, List<ShapeKind>>> = listOf(
     "Flat" to listOf(
         ShapeKind.RECTANGLE, ShapeKind.ELLIPSE, ShapeKind.TRIANGLE, ShapeKind.DIAMOND, ShapeKind.PARALLELOGRAM, ShapeKind.TRAPEZOID,
-        ShapeKind.HEXAGON, ShapeKind.POLYGON, ShapeKind.PIE, ShapeKind.STAR, ShapeKind.HEART, ShapeKind.BLOCK_ARROW,
+        ShapeKind.HEXAGON, ShapeKind.POLYGON, ShapeKind.PIE, ShapeKind.STAR, ShapeKind.HEART, ShapeKind.BLOCK_ARROW, ShapeKind.SEMICIRCLE,
     ),
-    "Lines" to listOf(ShapeKind.LINE, ShapeKind.ARROW, ShapeKind.CURVE, ShapeKind.POLYLINE, ShapeKind.ARC, ShapeKind.BRACE),
+    "Lines" to listOf(ShapeKind.LINE, ShapeKind.ARROW, ShapeKind.DOUBLE_ARROW, ShapeKind.CURVE, ShapeKind.POLYLINE, ShapeKind.ARC, ShapeKind.BRACE),
     "Graphs" to listOf(ShapeKind.AXES_2D, ShapeKind.AXES, ShapeKind.SINE, ShapeKind.COSINE, ShapeKind.PARABOLA, ShapeKind.CUBIC),
     "Solids" to listOf(
         ShapeKind.SPHERE, ShapeKind.HEMISPHERES, ShapeKind.CONE, ShapeKind.CYLINDER, ShapeKind.CUBOID, ShapeKind.PYRAMID, ShapeKind.PRISM,
@@ -147,8 +147,8 @@ internal fun ShapeInspectorContent(state: ShapeToolState, night: Boolean, inkPal
         )
     }
     CardDivider()
-    CardColourBlock("Border colour", Color(style.strokeArgb), inkPalette, night) { if (it != null) onStyle(style.copy(strokeArgb = it.toArgb())) }
-    if (fills) CardColourBlock("Fill colour", style.fillArgb?.let { Color(it) }, PaletteId.TABLE_FILL, none = true) { onStyle(style.copy(fillArgb = it?.toArgb())) }
+    CardColourBlock("Border colour", Color(style.strokeArgb).takeIf { it.alpha > 0f }, inkPalette, night, none = fills) { onStyle(style.coloured { withStroke(it?.toArgb()) }) }
+    if (fills) CardColourBlock("Fill colour", style.fillArgb?.let { Color(it) }, PaletteId.TABLE_FILL, none = true) { onStyle(style.coloured { withFill(it?.toArgb()) }) }
     CardDivider()
     SettingRow("Remember the look") { TextSegmented(ShapeMemory.entries.map { it.label }, memory.ordinal) { onMemory(ShapeMemory.entries[it]) } }
     CardHint(when (memory) {
@@ -218,13 +218,15 @@ internal fun ShapeOptions(
             ColorDot(Color(argb).inkAt(night), selected = i == at) { if (i == at) picking = i else onStyle(style.copy(strokeArgb = argb)) }
         }
     }
+    val noBorder = style.strokeArgb ushr 24 == 0
     if (at < 0) Box(Modifier.hoverName("Change this colour").semantics { contentDescription = "Line colour in use" }) {
-        ColorDot(Color(style.strokeArgb).inkAt(night), selected = true) { picking = -1 }
+        if (noBorder) NoColourDot(selected = true, label = "No border") { picking = -1 }
+        else ColorDot(Color(style.strokeArgb).inkAt(night), selected = true) { picking = -1 }
     }
     FillSwatch(state, night)
     picking?.let { slot ->
         ColorPickerDialog(
-            Color(style.strokeArgb).inkAt(night), title = "Border colour", opacity = true, onDismiss = { picking = null },
+            Color(if (noBorder) ShapeStyles.opaque(style.strokeArgb) else style.strokeArgb).inkAt(night), title = "Border colour", opacity = true, onDismiss = { picking = null },
             onPick = { picked ->
                 val argb = picked.pickedAt(night).toArgb()
                 val keeps = memory == ShapeMemory.ALL || memory == ShapeMemory.PINNED && kind in pins
@@ -257,7 +259,7 @@ private fun FillSwatch(state: ShapeToolState, night: Boolean) = with(state) {
         }
         ColourRowPopover(
             open, { open = false }, TableFills, fill, none = true, edit = PaletteId.TABLE_FILL,
-            onOpacity = { argb, _ -> onStyle(style.copy(fillArgb = argb)) }, onPick = { onStyle(style.copy(fillArgb = it)) },
+            onOpacity = { argb, _ -> onStyle(style.coloured { withFill(argb) }) }, onPick = { onStyle(style.coloured { withFill(it) }) },
         )
     }
 }

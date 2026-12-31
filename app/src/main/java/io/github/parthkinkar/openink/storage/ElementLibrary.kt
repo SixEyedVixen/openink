@@ -4,6 +4,7 @@ import androidx.ink.strokes.Stroke
 import io.github.parthkinkar.openink.canvas.InkMarks
 import io.github.parthkinkar.openink.model.Element
 import io.github.parthkinkar.openink.model.ImageElement
+import io.github.parthkinkar.openink.model.NOTES_LAYER_ID
 import io.github.parthkinkar.openink.model.assetFiles
 import io.github.parthkinkar.openink.model.newId
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -138,7 +139,8 @@ class ElementLibrary(
     fun addImage(bytes: ByteArray, type: String, widthPx: Int, heightPx: Int, name: String, pack: String, tags: List<String> = emptyList()): LibraryItem {
         val file = keep(bytes, type)
         _state.value.items.firstOrNull { it.kind == LibraryKind.IMAGE && it.pack == pack && it.files == listOf(file) }?.let { return it }
-        val item = LibraryItem(newId(), LibraryKind.IMAGE, LibraryIndex.cleanName(name, "Sticker"), pack, tags, widthPx * PT_PER_PX, heightPx * PT_PER_PX, listOf(file), now())
+        val pt = minOf(PT_PER_PX, STICKER_PT / maxOf(widthPx, heightPx, 1))
+        val item = LibraryItem(newId(), LibraryKind.IMAGE, LibraryIndex.cleanName(name, "Sticker"), pack, tags, widthPx * pt, heightPx * pt, listOf(file), now())
         change { it.copy(items = it.items + item, rev = it.rev + 1) }
         return item
     }
@@ -151,7 +153,9 @@ class ElementLibrary(
         strokes: List<Stroke>, elements: List<Element>, sourceAssets: File?, width: Float, height: Float,
         name: String, pack: String, tags: List<String>, thumb: ((OutputStream) -> Unit)?,
     ): LibraryItem? {
-        val clean = LibraryClean.elements(elements)
+        // Reusable content belongs to a pack, not a notebook-specific layer. Insertion
+        // will assign everything to the destination notebook’s active editable layer.
+        val clean = LibraryClean.elements(elements).map { it.withLayer(NOTES_LAYER_ID) }
         val names = clean.flatMap { it.assetFiles }.distinct().mapNotNull { asset ->
             val source = sourceAssets?.let { File(it, asset) }?.takeIf { it.isFile } ?: return@mapNotNull null
             keep(source)?.let { asset to it }
@@ -160,7 +164,9 @@ class ElementLibrary(
         if (strokes.isEmpty() && kept.isEmpty()) return null
         val badges = kept.map { it.id }.toSet()
         for (s in strokes) {
-            // Not when it was written during a recording of that notebook, nor links that were left out.
+            // These strokes are private selection/clipboard copies, not notebook originals.
+            // Forget notebook-only membership and recording/link associations.
+            InkMarks.setLayer(s, NOTES_LAYER_ID)
             InkMarks.forgetRecording(s)
             if (InkMarks.linkOf(s) !in badges) InkMarks.setLink(s, null)
         }
@@ -432,6 +438,8 @@ class ElementLibrary(
         private const val PACK_FORMAT = 1
         /** A picture's natural size on paper, as with Insert image. */
         private const val PT_PER_PX = 0.5f
+        /** Longest side of an imported picture on the page, about a quarter of A4's width: it's a symbol, not a full picture. */
+        private const val STICKER_PT = 160f
         private const val MAX_IMPORT = 500L * 1024 * 1024
         private const val MAX_FILES = 20_000
         /** The list of a pack, or the objects of one element: read into memory at once. */

@@ -171,6 +171,8 @@ internal fun SelectionActionBar(
     onShape: (() -> Unit)? = null,
     /** How the user arranged this bar. */
     layout: BarSaved,
+    /** Move the selection to another editable layer; null when unavailable. */
+    onMoveToLayer: (() -> Unit)? = null,
 ) {
     // One slider pill at a time, just above the bar; the selection changes live while sliding and
     // the whole slide is one undo step.
@@ -359,8 +361,8 @@ internal fun SelectionActionBar(
             ))?.let(::add)
             add(symItem("delete", Sym.Delete, "Delete selection", danger = true) { surface.deleteSelection() })
             addAll(moreItems(
-                surface, MoreActions(aspect, onAspect, link?.onEdit ?: onLink, linked = link != null, onKeep, onScreenshot, ::copy),
-                aligns = revision >= 0 && surface.selectionAligns(), layers = revision >= 0 && surface.selectionLayers(),
+                surface, MoreActions(aspect, onAspect, link?.onEdit ?: onLink, linked = link != null, onKeep, onScreenshot, ::copy, onMoveToLayer),
+                aligns = revision >= 0 && surface.selectionAligns(), reorders = revision >= 0 && surface.selectionReorders(),
                 locked = revision >= 0 && surface.selectionLocked(), before = ::closeSlider,
             ))
         }

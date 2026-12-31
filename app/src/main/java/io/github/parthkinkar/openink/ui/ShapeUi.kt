@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import io.github.parthkinkar.openink.canvas.ShapeColours
 import io.github.parthkinkar.openink.canvas.InkSurfaceView
 import io.github.parthkinkar.openink.canvas.LineStyle
 import io.github.parthkinkar.openink.canvas.ShapeOutlines
@@ -44,19 +45,22 @@ internal fun ShapeBar(surface: InkSurfaceView, shape: ShapeElement, colors: List
         return
     }
     val style = LineStyle.entries.firstOrNull { it.name == shape.lineStyle } ?: LineStyle.SOLID
+    val closed = ShapeOutlines.fillable(shape.shape)
+    val noBorder = ShapeOutlines.borderless(shape)
+    fun ShapeElement.with(change: ShapeColours.() -> ShapeColours) = ShapeColours(strokeArgb, fillArgb).change().let { copy(strokeArgb = it.stroke, fillArgb = it.fill) }
     val items = buildList {
         add(symItem("lasso", Sym.LassoSelect, "Lasso the shape", onClick = onLasso))
         add(BarItem("colour", "Line colour", popup = { open, close ->
-            ColourRowPopover(open, close, colors, current = shape.strokeArgb, night = night, onOpacity = { c, done ->
+            ColourRowPopover(open, close, colors, current = shape.strokeArgb.takeIf { !noBorder }, none = closed, night = night, onOpacity = { c, done ->
                 surface.previewEditedShape { it.copy(strokeArgb = c) }
                 if (done) surface.endShapePreview(commit = true)
-            }) { c -> if (c != null) surface.updateEditedShape { it.copy(strokeArgb = c) } }
-        }) { Box(Modifier.size(20.dp).border(4.dp, Color(shape.strokeArgb).inkAt(night), CircleShape)) })
-        if (ShapeOutlines.fillable(shape.shape)) add(BarItem("fill", "Fill colour", popup = { open, close ->
+            }) { c -> surface.updateEditedShape { it.with { withStroke(c) } } }
+        }) { tint -> if (noBorder) NoColourIcon(tint, 20.dp) else Box(Modifier.size(20.dp).border(4.dp, Color(shape.strokeArgb).inkAt(night), CircleShape)) })
+        if (closed) add(BarItem("fill", "Fill colour", popup = { open, close ->
             ColourRowPopover(open, close, TableFills, current = shape.fillArgb, none = true, edit = PaletteId.TABLE_FILL, onOpacity = { c, done ->
-                surface.previewEditedShape { it.copy(fillArgb = c) }
+                surface.previewEditedShape { it.with { withFill(c) } }
                 if (done) surface.endShapePreview(commit = true)
-            }) { c -> surface.updateEditedShape { it.copy(fillArgb = c) } }
+            }) { c -> surface.updateEditedShape { it.with { withFill(c) } } }
         }) { tint ->
             val fill = shape.fillArgb
             if (fill == null) SymIcon(Sym.FormatColorFill, size = 20.dp, tint = tint)
@@ -76,7 +80,7 @@ internal fun ShapeBar(surface: InkSurfaceView, shape: ShapeElement, colors: List
         }) { SymIcon(Sym.LineWeight, size = 20.dp, tint = it) })
         add(BarItem("frame", if (surface.shapeFrameShown) "Edit points" else "Resize and turn", selected = surface.shapeFrameShown, onClick = { surface.showShapeFrame(!surface.shapeFrameShown) }) { FrameIcon(it) })
         add(symItem("delete", Sym.Delete, "Delete shape", danger = true) { surface.updateEditedShape { null } })
-        addAll(moreItems(surface, more, aligns = surface.editedShapeAligns(), layers = true, locked = shape.locked) { action -> surface.withShapeSelected(action) })
+        addAll(moreItems(surface, more, aligns = surface.editedShapeAligns(), reorders = true, locked = shape.locked) { action -> surface.withShapeSelected(action) })
     }
     // Out of the way while a dot is being pulled.
     Box(Modifier.alpha(if (surface.draggingShape) 0.35f else 1f)) { CustomBar(items, ShapeBarStandard, layout) }

@@ -60,6 +60,9 @@ value class TargetFilter(val mask: Int) {
     /** Tapping the eraser mode [mode]: on, or back to the usual kinds if it was on. */
     fun eraserMode(mode: TargetFilter) = if (this == mode) ERASER_DEFAULT else mode
 
+    /** Holding [type]: only that, or back to [default] if it was the only one already. */
+    fun held(type: TargetType, default: TargetFilter) = only(type).let { if (this == it) default else it }
+
     /** The names of what's on and off, for the saved settings. */
     fun toMap(): Map<String, Boolean> = TargetType.entries.associate { it.name to (it in this) }
 

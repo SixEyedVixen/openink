@@ -47,11 +47,13 @@ class InkCache(private val renderer: CanvasStrokeRenderer) {
         var scale = 0f
         /** Used instead of all the above while there's very much ink. */
         var tiles: InkTiles? = null
+        var strokes = 0
     }
 
     private val frame = InkTiles.Frame()
     private var zoomedAt = 0L
-    private val regions = HashMap<String, Region>()
+    /** The ones used longest ago first. */
+    private val regions = LinkedHashMap<String, Region>(32, 0.75f, true)
     private val used = HashSet<String>()
     private val box = RectF()
     private val bounds = RectF()
@@ -68,6 +70,7 @@ class InkCache(private val renderer: CanvasStrokeRenderer) {
 
     /** Before drawing a frame at [scale], the document's origin at [x], [y] on screen. While the zoom changes, recordings would be for nothing. */
     fun begin(scale: Float, x: Float, y: Float) {
+        (renderer as? ForgettingRenderer)?.frame()
         steady = scale == lastScale
         val now = SystemClock.uptimeMillis()
         if (!steady && lastScale != 0f) zoomedAt = now
@@ -85,6 +88,9 @@ class InkCache(private val renderer: CanvasStrokeRenderer) {
      */
     fun end(): Long? {
         if (regions.size > KEEP) regions.keys.retainAll(used)
+        // Very full pages take tens of megabytes each: those scrolled past are forgotten sooner.
+        val past = regions.filter { (key, r) -> r.tiles != null && key !in used }
+        if (past.isNotEmpty()) past.keys.take(tooMany(past.values.map { it.strokes }, KEEP_STROKES)).forEach(regions::remove)
         return if (frame.more) 0 else if (frame.stretched) REST_MS else null
     }
 
@@ -95,15 +101,21 @@ class InkCache(private val renderer: CanvasStrokeRenderer) {
      * per point; [toScreen] is its whole transform. [key] names the region (and kind of ink).
      * [total] = how many strokes are drawn with these, in all regions.
      */
-    fun draw(canvas: Canvas, key: String, strokes: List<Stroke>, scale: Float, toScreen: Matrix, total: Int = strokes.size) {
+    fun draw(
+        canvas: Canvas, key: String, strokes: List<Stroke>, scale: Float, toScreen: Matrix,
+        total: Int = strokes.size,
+        /** True only for a projection snapshot never changed after construction. */
+        immutableInput: Boolean = false,
+    ) {
         if (strokes.isEmpty()) return
         if (total >= TILES_FROM && canvas.isHardwareAccelerated) {
             used += key
             val region = regions.getOrPut(key) { Region() }
+            region.strokes = strokes.size
             region.groups.clear()
             region.shown = emptyList()
             region.picture.discardDisplayList()
-            (region.tiles ?: InkTiles(renderer).also { region.tiles = it }).draw(canvas, strokes, scale, toScreen, frame)
+            (region.tiles ?: InkTiles(renderer).also { region.tiles = it }).draw(canvas, strokes, scale, toScreen, frame, immutableInput)
             return
         }
         regions[key]?.tiles = null
@@ -212,6 +224,8 @@ class InkCache(private val renderer: CanvasStrokeRenderer) {
         /** Room for the soft edge of the ink, in pixels. */
         private const val EDGE = 4
         private const val KEEP = 24
+        /** How many strokes of very full regions stay ready after they left the screen. */
+        private const val KEEP_STROKES = 30_000
         /** With fewer strokes a picture costs more than it saves. */
         private const val PICTURE_FROM = 48
         private const val STEP = 256
@@ -228,6 +242,12 @@ class InkCache(private val renderer: CanvasStrokeRenderer) {
         val supported by lazy { Build.VERSION.SDK_INT != Build.VERSION_CODES.UPSIDE_DOWN_CAKE || MeshCheck.broken }
 
         fun groupCount(strokes: Int) = (strokes + GROUP - 1) / GROUP
+
+        /** How many of the first of [sizes] have to go so the rest is at most [room]. */
+        fun tooMany(sizes: List<Int>, room: Int): Int {
+            var left = room
+            return sizes.indexOfLast { left -= it; left < 0 } + 1
+        }
 
         /** Whether [recorded] is exactly the part [from] until [to] of [all] (the same objects). */
         fun <T> holds(recorded: List<T>, all: List<T>, from: Int, to: Int): Boolean {

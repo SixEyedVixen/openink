@@ -68,6 +68,16 @@ class TargetFilterTest {
         assertEquals(TargetFilter.ERASER_DEFAULT, marker.eraserMode(marker))
     }
 
+    @Test fun holdingAKindPicksOnlyThat() {
+        for (default in listOf(TargetFilter.ERASER_DEFAULT, TargetFilter.LASSO_DEFAULT)) for (type in TargetType.entries) {
+            val alone = default.held(type, default)
+            assertEquals(TargetFilter.only(type), alone)
+            assertEquals(default, alone.held(type, default))
+        }
+        assertEquals(TargetFilter.HIGHLIGHTER_ONLY, TargetFilter.INK_ONLY.held(TargetType.HIGHLIGHTER, TargetFilter.ERASER_DEFAULT))
+        assertEquals(TargetFilter.HIGHLIGHTER_ONLY, TargetFilter.only(TargetType.TAPE).held(TargetType.HIGHLIGHTER, TargetFilter.ERASER_DEFAULT))
+    }
+
     @Test fun savedEraserChoiceIsKeptButTheOldStartIsNot() {
         val usual = TargetFilter.ERASER_DEFAULT
         val own = usual.toggled(TargetType.TABLES)

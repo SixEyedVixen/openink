@@ -83,9 +83,29 @@ object ShapeOutlines {
     /** Whether a [kind] has an inside that can be filled. */
     fun fillable(kind: ShapeKind) = kind !in OPEN_KINDS
 
+    /** The fill a new [kind] gets when [argb] is picked (null = no fill). */
+    fun fillFor(kind: ShapeKind, argb: Int?): Int? = argb.takeIf { fillable(kind) }
+
+    /** The line colour a new [kind] gets when [argb] is picked: without its [border], only what has an inside can be seen. */
+    fun strokeFor(kind: ShapeKind, argb: Int, border: Boolean): Int = if (border || !fillable(kind)) argb else argb and 0xFFFFFF
+
+    /** Whether [e] is only its fill. */
+    fun borderless(e: ShapeElement): Boolean = fillable(e.shape) && e.fillArgb != null && !ShapeColours(e.strokeArgb, e.fillArgb).border
+
+    /** Whether ([x], [y]), from the middle of the unturned [e], is inside its lines. */
+    fun inside(e: ShapeElement, x: Float, y: Float): Boolean = of(e).any { o ->
+        val q = o.parts.flatten()
+        o.closed && q.indices.count { i ->
+            val a = q[i]
+            val b = q[(i + 1) % q.size]
+            (a.y > y) != (b.y > y) && x < a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x)
+        } % 2 == 1
+    }
+
     private val OPEN_KINDS = setOf(
         ShapeKind.LINE, ShapeKind.ARROW, ShapeKind.CURVE, ShapeKind.POLYLINE, ShapeKind.SINE, ShapeKind.COSINE,
         ShapeKind.AXES, ShapeKind.AXES_2D, ShapeKind.PARABOLA, ShapeKind.CUBIC, ShapeKind.BRACE, ShapeKind.ARC,
+        ShapeKind.DOUBLE_ARROW,
     )
 
     fun of(e: ShapeElement): List<ShapeOutline> = of(e.shape, e.width / 2, e.height / 2, e.strokeWidth, e.points, e.mirrored, e.cornerRadius)
@@ -157,6 +177,7 @@ object ShapeOutlines {
             ShapeKind.ELLIPSE -> listOf(curve(arc(0f, 0f, hw, hh, 0f, 360f), closed = true))
             ShapeKind.LINE -> listOf(line(p(-1f, 0f), p(1f, 0f)))
             ShapeKind.ARROW -> arrow(p(-1f, 0f), p(1f, 0f))
+            ShapeKind.DOUBLE_ARROW -> arrow(p(-1f, 0f), p(1f, 0f)) + arrow(p(1f, 0f), p(-1f, 0f)).last()
 
             ShapeKind.TRIANGLE, ShapeKind.DIAMOND, ShapeKind.PARALLELOGRAM, ShapeKind.TRAPEZOID, ShapeKind.HEXAGON ->
                 listOf(polygon(*nodes.toTypedArray()))
@@ -176,6 +197,9 @@ object ShapeOutlines {
                 listOf(ShapeOutline(listOf(round) + straight(listOf(round.last(), p(0f, 0f), round.first())), closed = true))
             }
             ShapeKind.ARC -> listOf(curve(arc(0f, 0f, hw, hh, own[0], own[1])))
+            ShapeKind.SEMICIRCLE -> arc(0f, hh, hw, 2 * hh, 180f, 360f).let { round ->
+                listOf(ShapeOutline(listOf(round, listOf(round.last(), round.first())), closed = true))
+            }
             ShapeKind.HEART -> {
                 val half = (0..36).map { i ->
                     val t = i * PI / 36
@@ -420,4 +444,25 @@ object ShapeOutlines {
         val ky = (bottom - top) / (points.maxOf { it.y } - y0)
         return points.map { ShapePoint(left + (it.x - x0) * kx, top + (it.y - y0) * ky) }
     }
+}
+
+/**
+ * The colours of a shape: its border, fully see-through for none (it keeps the colour to come back
+ * in), and its fill, null for none. One of the two always stays, or nothing would be left to see.
+ */
+data class ShapeColours(val stroke: Int, val fill: Int?) {
+    val border get() = stroke ushr 24 != 0
+
+    /** With this border, or null for none: then a shape without a fill gets one in the border's colour. */
+    fun withStroke(argb: Int?): ShapeColours = when {
+        argb != null -> copy(stroke = argb)
+        fill == null || fill ushr 24 == 0 -> ShapeColours(stroke and 0xFFFFFF, solid(stroke))
+        else -> copy(stroke = stroke and 0xFFFFFF)
+    }
+
+    /** With this fill, or null for none: then the border comes back. */
+    fun withFill(argb: Int?): ShapeColours =
+        ShapeColours(if (border || argb != null && argb ushr 24 != 0) stroke else solid(stroke), argb)
+
+    private fun solid(argb: Int) = argb or (0xFF shl 24)
 }

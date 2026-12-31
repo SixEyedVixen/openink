@@ -5,12 +5,14 @@ import android.graphics.ImageDecoder
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import io.github.parthkinkar.openink.model.Element
+import io.github.parthkinkar.openink.model.LayerRegistry
 import io.github.parthkinkar.openink.audio.InkDateBlock
 import io.github.parthkinkar.openink.audio.InkMarkBlock
 import io.github.parthkinkar.openink.audio.Recording
 import io.github.parthkinkar.openink.audio.RecordingIndex
 import io.github.parthkinkar.openink.canvas.Brushes
 import io.github.parthkinkar.openink.canvas.InkCellBlock
+import io.github.parthkinkar.openink.canvas.InkLayerBlock
 import io.github.parthkinkar.openink.canvas.InkLinkBlock
 import io.github.parthkinkar.openink.canvas.InkLockBlock
 import io.github.parthkinkar.openink.canvas.InkMarks
@@ -42,6 +44,7 @@ import java.io.OutputStream
  *
  * ```
  * notebooks/<id>/notebook.json       kind, background template, page order + template of each page
+ * notebooks/<id>/layers.json         optional notebook-wide layer registry
  * notebooks/<id>/pages/<pageId>.ink    the strokes of one page          (page notebooks)
  * notebooks/<id>/tiles/<tx>_<ty>.ink   the strokes of one canvas tile   (infinite canvas)
  * notebooks/<id>/pages/<pageId>.objects.json, tiles/<key>.objects.json   pictures, text, shapes…
@@ -63,6 +66,13 @@ class NotebookStore(root: File) {
     private fun docFile(id: String) = File(dir(id), "notebook.json")
     private fun pageFile(id: String, pageId: String) = File(dir(id), "pages/$pageId.ink")
     fun thumbnailFile(id: String) = File(dir(id), "thumb.png")
+
+    /** Missing or unreadable layer metadata leaves the original Notes layer intact. */
+    fun readLayers(id: String): LayerRegistry = LayerStore.read(dir(id))
+
+    /** Commit definitions before writing page/tile membership. The editor's dirty/sync lifecycle
+     * will call this for layer changes; ordinary structure/style writes must not rewrite it. */
+    fun writeLayers(id: String, layers: LayerRegistry) = LayerStore.write(dir(id), layers)
 
     /**
      * Contents of notebook.json. [style] is the infinite canvas's look (and the default for new
@@ -193,11 +203,12 @@ class NotebookStore(root: File) {
                 else -> null
             }
         }.toSet()
+        val layers = readLayers(id)
         return keys.associateWith { key ->
             val ink = tileFile(id, key)
             RegionContent(
-                strokes = if (ink.exists()) ink.inputStream().buffered().use(StrokeCodec::read) else emptyList(),
-                elements = readElementsFile(id, File(dir(id), "tiles/$key$OBJECTS")),
+                strokes = if (ink.exists()) resolveStrokeLayers(ink.inputStream().buffered().use(StrokeCodec::read), layers) else emptyList(),
+                elements = readElementsFile(id, File(dir(id), "tiles/$key$OBJECTS"), layers),
             )
         }
     }
@@ -209,7 +220,7 @@ class NotebookStore(root: File) {
         writeElementsFile(id, File(dir(id), "tiles/$key$OBJECTS"), elements)
     }
 
-    fun readPageElements(id: String, pageId: String) = readElementsFile(id, File(dir(id), "pages/$pageId$OBJECTS"))
+    fun readPageElements(id: String, pageId: String) = readElementsFile(id, File(dir(id), "pages/$pageId$OBJECTS"), readLayers(id))
 
     fun writePageElements(id: String, pageId: String, elements: List<Element>) =
         writeElementsFile(id, File(dir(id), "pages/$pageId$OBJECTS"), elements)
@@ -246,15 +257,32 @@ class NotebookStore(root: File) {
         val file = File(dir(id), if (pageId != null) "pages/$pageId$OBJECTS" else "tiles/$tile$OBJECTS")
         file.parentFile?.mkdirs()
         // A file that can't be read is left alone, so nothing on the page is lost.
-        val existing = if (file.exists()) StickyInkSidecar.merge(dir(id), ElementCodec.decode(file.readText())) else emptyList()
+        val existing = if (file.exists()) resolveElementLayers(StickyInkSidecar.merge(dir(id), ElementCodec.decode(file.readText())), readLayers(id)) else emptyList()
         writeElementsFile(id, file, edit(existing))
     }
 
     /** The page id or tile key an [objectFiles] file belongs to. */
     fun regionOf(file: File): String = file.name.removeSuffix(OBJECTS)
 
-    private fun readElementsFile(id: String, file: File): List<Element> =
-        if (file.exists()) runCatching { StickyInkSidecar.merge(dir(id), ElementCodec.decode(file.readText())) }.getOrDefault(emptyList()) else emptyList()
+    private fun readElementsFile(id: String, file: File, layers: LayerRegistry): List<Element> =
+        if (file.exists()) runCatching {
+            resolveElementLayers(StickyInkSidecar.merge(dir(id), ElementCodec.decode(file.readText())), layers)
+        }.getOrDefault(emptyList()) else emptyList()
+
+    // Decode low-level clipboard/sidecar payloads without a registry; resolve at the notebook
+    // boundary only. No repair writes on read: missing/unknown references show up as Notes.
+    private fun resolveElementLayers(elements: List<Element>, layers: LayerRegistry): List<Element> =
+        if (elements.all { layers.resolve(it.layerId) == it.layerId }) elements
+        else elements.map { it.withLayer(layers.resolve(it.layerId)) }
+
+    private fun resolveStrokeLayers(strokes: List<Stroke>, layers: LayerRegistry): List<Stroke> =
+        strokes.also { list ->
+            list.forEach { stroke ->
+                val id = InkMarks.layerOf(stroke)
+                val resolved = layers.resolve(id)
+                if (resolved != id) InkMarks.setLayer(stroke, resolved)
+            }
+        }
 
     private fun writeElementsFile(id: String, file: File, elements: List<Element>) {
         // Write handwriting first, then the objects that reference it. No sidecar is removed
@@ -315,7 +343,7 @@ class NotebookStore(root: File) {
     fun readStrokes(id: String, pageId: String): List<Stroke> {
         val file = pageFile(id, pageId)
         if (!file.exists()) return emptyList()
-        return file.inputStream().buffered().use(StrokeCodec::read)
+        return resolveStrokeLayers(file.inputStream().buffered().use(StrokeCodec::read), readLayers(id))
     }
 
     fun writeStrokes(id: String, pageId: String, strokes: List<Stroke>) {
@@ -350,7 +378,8 @@ class NotebookStore(root: File) {
  *   int   colour (ARGB)
  *   float size, float epsilon
  *   int   byte length, then Ink's own compressed encoding of the pen samples
- * optional: when strokes were written during an audio recording ([InkMarkBlock])
+ * optional: audio recording marks ([InkMarkBlock]), dates ([InkDateBlock]), links ([InkLinkBlock]),
+ *           then non-default layer membership ([InkLayerBlock])
  * ```
  *
  * The raw pen samples (position, pressure, tilt, timing) are saved, not a rendered image, so
@@ -380,7 +409,9 @@ object StrokeCodec {
         InkMarkBlock.write(out, strokes.map(InkMarks::of))
         InkDateBlock.write(out, strokes.map(InkMarks::dateOf))
         InkLinkBlock.write(out, strokes.map(InkMarks::linkOf))
+        InkLayerBlock.write(out, strokes.map(InkMarks::layerOf))
         // Newer parts only ever after the older ones: a version that doesn't know a part stops reading there.
+        InkLockBlock.write(out, strokes.map(InkMarks::isLocked))
         InkCellBlock.write(out, strokes.map(InkMarks::cellOf))
         InkLockBlock.write(out, strokes.map(InkMarks::isLocked))
         out.flush()
@@ -412,10 +443,12 @@ object StrokeCodec {
         }
         for ((i, mark) in InkMarkBlock.read(data)) strokes.getOrNull(i)?.let { InkMarks.set(it, mark) }
         for ((i, at) in InkDateBlock.read(data)) strokes.getOrNull(i)?.let { InkMarks.setDate(it, at) }
-        val (links, cells) = InkCellBlock.readWithLinks(data)
+        // Test versions wrote the table cells before the links or right after them, not at the end.
+        val (links, early) = InkCellBlock.readWithLinks(data)
         for ((i, link) in links) strokes.getOrNull(i)?.let { InkMarks.setLink(it, link) }
-        for ((i, cell) in cells) strokes.getOrNull(i)?.let { InkMarks.setCell(it, cell) }
+        for ((i, id) in InkLayerBlock.read(data, strokes.size)) InkMarks.setLayer(strokes[i], id)
         for (i in InkLockBlock.read(data)) strokes.getOrNull(i)?.let { InkMarks.setLocked(it, true) }
+        for ((i, cell) in early.ifEmpty { InkCellBlock.read(data) }) strokes.getOrNull(i)?.let { InkMarks.setCell(it, cell) }
         return strokes
     }
 }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -69,11 +70,14 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.parthkinkar.openink.canvas.ShapeOutlines
+import io.github.parthkinkar.openink.canvas.ShapeColours
 import io.github.parthkinkar.openink.canvas.EraserMode
 import io.github.parthkinkar.openink.canvas.EraserSize
 import io.github.parthkinkar.openink.canvas.InkSurfaceView
@@ -89,6 +93,7 @@ import io.github.parthkinkar.openink.canvas.RulerKind
 import io.github.parthkinkar.openink.canvas.RulerState
 import io.github.parthkinkar.openink.canvas.SelectMode
 import io.github.parthkinkar.openink.model.TargetFilter
+import io.github.parthkinkar.openink.model.LayerPolicy
 import io.github.parthkinkar.openink.canvas.Tool
 import io.github.parthkinkar.openink.canvas.WidthKind
 import io.github.parthkinkar.openink.canvas.WidthPresets
@@ -313,6 +318,9 @@ internal fun RightCluster(
     onNotesHidden: ((Boolean) -> Unit)? = null,
     /** "Find a feature": the list of what Openink can do. */
     onFeatures: () -> Unit = {},
+    onLayers: (() -> Unit)? = null,
+    /** The active layer or a prompt to create another. */
+    layerSummary: String = "Organize your writing",
 ) {
     var panel by remember { mutableStateOf(false) }
     // Switching view-only from the panel closes it (the buttons move inline).
@@ -375,6 +383,7 @@ internal fun RightCluster(
                 if (onRelated != null) PanelRow(Sym.Hub, "Related notes", "Links & shared terms", chevron = true, dot = relatedOpen) { panel = false; onRelated() }
                 // The page actions change the notebook, so view-only has none.
                 if (!viewOnly) {
+                    if (onLayers != null) PanelRow(Sym.Layers, "Layers", layerSummary, chevron = true) { panel = false; onLayers() }
                     PanelRow(Sym.IosShare, "Export", "PDF or pictures", chevron = true) { panel = false; onExport() }
                     if (original != null) PanelRow(Sym.PictureAsPdf, "Original PDF", original, chevron = true) { panel = false; onOriginal() }
                     CardDivider()
@@ -613,6 +622,9 @@ internal class ToolbarState(
     val clearLabel: String, val onClear: () -> Unit,
     val selectMode: SelectMode, val onSelectMode: (SelectMode) -> Unit,
     val shapes: ShapeToolState,
+    /** Shared layer scope, null for the ordinary Notes-only editing path. */
+    val layerScope: io.github.parthkinkar.openink.model.LayerScope? = null,
+    val onLayerScope: (io.github.parthkinkar.openink.model.LayerScope) -> Unit = {},
     val textStyle: TextStyleChoice, val onTextStyle: (TextStyleChoice) -> Unit,
     /** Checkbox lines for the text box being typed in (null when none is open). */
     val onTextChecklist: (() -> Unit)? = null, val textChecklist: Boolean = false,
@@ -857,7 +869,10 @@ private fun ToolButton(
 @Composable
 internal fun ToolOptionsBar(state: ToolbarState, vertical: Boolean) = with(state) {
     if (elementsBar != null) { elementsBar.invoke(vertical); return@with }
-    if (!ruler.on) { CurrentToolOptions(state, vertical); return@with }
+    val toolOptions: @Composable () -> Unit = {
+        BoxWithConstraints { CurrentToolOptions(state, vertical, room = if (vertical) maxHeight else maxWidth) }
+    }
+    if (!ruler.on) { toolOptions(); return@with }
     val content: @Composable () -> Unit = {
         if (rulerBar) {
             val current = ToolId.entries.firstOrNull { it.canvasTool() == tool }
@@ -871,7 +886,7 @@ internal fun ToolOptionsBar(state: ToolbarState, vertical: Boolean) = with(state
                 RulerKindIcon(ruler.kind, Oi.colors.text)
             }
             if (vertical) Spacer(Modifier.height(6.dp)) else Spacer(Modifier.width(6.dp))
-            CurrentToolOptions(state, vertical)
+            toolOptions()
         }
     }
     if (vertical) Column(horizontalAlignment = Alignment.CenterHorizontally) { content() }
@@ -911,9 +926,9 @@ private fun RulerOptions(state: ToolbarState, vertical: Boolean) = with(state) {
     }
 }
 
-/** Settings of the current tool (colours, sizes, modes), in their own bar next to the toolbar. */
+/** Settings of the current tool (colours, sizes, modes), in their own bar next to the toolbar, which can be [room] long. */
 @Composable
-private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(state) {
+private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean, room: Dp) = with(state) {
     // The colour wheel edits the pen colour, or the text colour for the text tool.
     var pickingColor by remember { mutableStateOf(false) }
     // The tool's settings card (⚙ at the end of the bar); closed when the tool changes.
@@ -931,7 +946,7 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
     fun colours(limit: Int = Int.MAX_VALUE) {
         // While editing, every colour shows (the text bar normally shows the first 3).
         PaletteItems(inkEdit, current, pick, size = 30.dp, dot = 18.dp, night = night, limit = limit) {
-            ColorWheelButton(current.inkAt(night), custom = current !in palette) { pickingColor = true }
+            ColorWheelButton(current.inkAt(night), custom = current !in palette.take(limit)) { pickingColor = true }
         }
     }
 
@@ -998,8 +1013,10 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
                     }
                 }
                 Tool.ERASER -> {
+                    val places = placesInBar(room, barLength(buttons = 6, dividers = 4, listOf(segmentedLength("Partial", "Whole stroke", vertical))))
+                    val short = vertical || places == 0
                     BarSegmented(
-                        listOf(if (vertical) "Part" else "Partial", if (vertical) "Whole" else "Whole stroke"),
+                        listOf(if (short) "Part" else "Partial", if (short) "Whole" else "Whole stroke"),
                         if (eraserMode == EraserMode.PARTIAL) 0 else 1, vertical,
                     ) { onEraserMode(if (it == 0) EraserMode.PARTIAL else EraserMode.STROKE) }
                     BarDivider(vertical)
@@ -1008,21 +1025,29 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
                     BarSymChoice(Sym.InkPen, "Ink only", eraserFilter == TargetFilter.INK_ONLY, { onEraserFilter(eraserFilter.eraserMode(TargetFilter.INK_ONLY)) })
                     BarSymChoice(Sym.InkHighlighter, "Highlighter only", eraserFilter == TargetFilter.HIGHLIGHTER_ONLY, { onEraserFilter(eraserFilter.eraserMode(TargetFilter.HIGHLIGHTER_ONLY)) })
                     BarDivider(vertical)
+                    TargetIcons("Eraser", eraserFilter, onEraserFilter, TargetFilter.ERASER_DEFAULT, places)
+                    BarDivider(vertical)
                     tune("Eraser", Sym.InkEraser) {
-                        EraserCardContent(eraserMode, onEraserMode, eraserSize, onEraserSize, eraserGrows, onEraserGrows, eraserBackToPen, onEraserBackToPen, eraserFilter, onEraserFilter, clearLabel, onClear)
+                        EraserCardContent(eraserMode, onEraserMode, eraserSize, onEraserSize, eraserGrows, onEraserGrows, eraserBackToPen, onEraserBackToPen, eraserFilter, onEraserFilter, clearLabel, onClear, layerScope, onLayerScope)
                     }
                 }
                 Tool.LASSO -> {
+                    val paste = if (vertical) 32.dp else 44.dp + textWidth("Paste")
+                    val places = placesInBar(room, barLength(buttons = 4, dividers = 4, listOf(segmentedLength("Freehand", "Rectangle", vertical), paste)))
+                    val short = vertical || places == 0
                     BarSegmented(
-                        listOf(if (vertical) "Free" else "Freehand", if (vertical) "Rect" else "Rectangle"),
+                        listOf(if (short) "Free" else "Freehand", if (short) "Rect" else "Rectangle"),
                         if (selectMode == SelectMode.FREEHAND) 0 else 1, vertical,
                     ) { onSelectMode(if (it == 0) SelectMode.FREEHAND else SelectMode.RECTANGLE) }
                     BarDivider(vertical)
                     BarSymChoice(Sym.TouchApp, "Select on touch", lassoTouch, { onLassoTouch(!lassoTouch) })
+                    BarSymChoice(Sym.Lock, "Pick up locked things", lassoLocked, { onLassoLocked(!lassoLocked) })
                     BarSymChoice(Sym.Screenshot, "Screenshot", shotMode, { onShotMode(!shotMode) })
                     BarSymChoice(Sym.Lock, "Lock: pick up locked things too", lassoLocked, { onLassoLocked(!lassoLocked) })
                     BarDivider(vertical)
                     BarPill(if (vertical) null else "Paste", Sym.ContentPaste, "Paste", enabled = canPaste, onClick = onPaste)
+                    BarDivider(vertical)
+                    TargetIcons("Lasso", lassoFilter, onLassoFilter, TargetFilter.LASSO_DEFAULT, places)
                     BarDivider(vertical)
                     // The lasso card can show the clipboard history in its place.
                     var history by remember { mutableStateOf(false) }
@@ -1035,7 +1060,7 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean) = with(st
                                 }
                             } else {
                                 ToolSettingsPopup("Lasso select", Sym.LassoSelect, vertical, onDismiss = { card = false }, near = near) {
-                                    LassoCardContent(selectMode, onSelectMode, lassoTouch, onLassoTouch, lassoLocked, onLassoLocked, lassoFilter, onLassoFilter, canPaste, onPaste = { card = false; onPaste() }, onOpenClipboard = { history = true })
+                                    LassoCardContent(selectMode, onSelectMode, lassoTouch, onLassoTouch, lassoLocked, onLassoLocked, lassoFilter, onLassoFilter, canPaste, onPaste = { card = false; onPaste() }, onOpenClipboard = { history = true }, layerScope = layerScope, onLayerScope = onLayerScope)
                                 }
                             }
                         }
@@ -1175,6 +1200,17 @@ private fun BarSegmented(labels: List<String>, selected: Int, vertical: Boolean,
     }
 }
 
+/** How long [BarSegmented] is with two choices. */
+@Composable
+private fun segmentedLength(first: String, second: String, vertical: Boolean): Dp =
+    if (vertical) 60.dp else 56.dp + textWidth(first) + textWidth(second)
+
+@Composable
+private fun textWidth(text: String): Dp {
+    val width = rememberTextMeasurer().measure(text, BarTextStrong).size.width
+    return with(LocalDensity.current) { width.toDp() }
+}
+
 /** The pen's line style: "— Solid" pill (just the sample in a vertical bar); tap for the four styles. */
 @Composable
 private fun LineStylePill(style: LineStyle, vertical: Boolean, onStyle: (LineStyle) -> Unit) {
@@ -1312,10 +1348,12 @@ private fun RowScope.SmallAction(sym: String, label: String, color: Color, enabl
 
 @Composable
 internal fun PageConfirmDialog(surface: InkSurfaceView, what: PageConfirm, onDismiss: () -> Unit) {
+    val hasLayerControls = !LayerPolicy(surface.layerRegistry).notesOnly
     when (surface) {
         is InfiniteCanvasView -> ConfirmDialog(
             title = "Clear the whole canvas?",
-            message = "All ink and objects on this canvas will be removed. You can undo this.",
+            message = if (hasLayerControls) "Ink and objects on every visible, unlocked layer of this canvas will be removed, regardless of eraser scope. Hidden and locked layers are kept. You can undo this."
+                else "All ink and objects on this canvas will be removed. You can undo this.",
             confirmLabel = "Clear",
             onConfirm = { surface.clearAll(); onDismiss() },
             onDismiss = onDismiss,
@@ -1324,7 +1362,8 @@ internal fun PageConfirmDialog(surface: InkSurfaceView, what: PageConfirm, onDis
             val number = surface.currentPageIndex() + 1
             if (what == PageConfirm.CLEAR) ConfirmDialog(
                 title = "Clear this page?",
-                message = "All ink and objects on page $number will be removed. You can undo this.",
+                message = if (hasLayerControls) "Ink and objects on every visible, unlocked layer on page $number will be removed, regardless of eraser scope. Hidden and locked layers are kept. You can undo this."
+                    else "All ink and objects on page $number will be removed. You can undo this.",
                 confirmLabel = "Clear",
                 onConfirm = { surface.clearCurrentPage(); onDismiss() },
                 onDismiss = onDismiss,

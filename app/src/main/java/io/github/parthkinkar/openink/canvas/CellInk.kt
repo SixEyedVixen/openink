@@ -154,7 +154,7 @@ object CellInk {
 }
 
 /**
- * The part of an `.ink` file after the links: which strokes belong to a table cell. Older app versions
+ * The part of an `.ink` file after the locks ([InkLockBlock]): which strokes belong to a table cell. Older app versions
  * don't read this far: they show the ink where it is, and drop this when they save the page.
  *
  * ```
@@ -180,7 +180,7 @@ object InkCellBlock {
         anchors.forEachIndexed { i, a -> if (a != null) { out.writeInt(i); out.writeInt(index.getValue(a)) } }
     }
 
-    /** The links ([InkLinkBlock]) and the anchors. Test versions wrote the anchors first, so they're read in either order. */
+    /** The links ([InkLinkBlock]) and the anchors around them, where test versions wrote those. */
     fun readWithLinks(data: DataInputStream): Pair<Map<Int, String>, Map<Int, CellAnchor>> {
         val first = read(data)
         val links = InkLinkBlock.read(data)

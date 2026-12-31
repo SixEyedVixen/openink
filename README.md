@@ -46,15 +46,17 @@ is about 47 MB; AI models are separate, optional downloads.
   that off); a finger draws at a fixed width. **Stylus only** turns itself on the first time you use
   a pen, so a resting hand scrolls instead of drawing
 - **Pen buttons**: with an S Pen and many others, hold the button to erase. On the Moto Pen Pro and
-  Honor pencils (tried with the Choice Pencil), a double press switches to the eraser and back
+  Honor and Huawei pencils (tried with the Choice Pencil and the M-Pencil 3), a double press switches to the eraser and back
 - **Scroll with the pen** by dragging beside the page, with the pen, highlighter or sticky notes. On
   the page they work as usual
 - **Pen, highlighter, eraser**: each tool keeps its own colour, stroke widths you set as numbers, a partial or whole-stroke
   eraser (ink only to start with; switch that off and it also erases shapes, and text word by word) that can grow while you rub fast, optional scribble-to-erase (scribble over
   writing with the pen to remove it), pen colours that adapt to dark paper, a colour wheel for any colour, and colour palettes you
   can edit (the pencil beside the colours: remove, add or replace them). You choose what the eraser removes, such as
-  only the highlighter; tables, pictures and sticky notes are safe until you switch them on.
-  Each tool's settings sit in a fold-away bar, so the toolbar stays short; two quick taps on a tool open all of them
+  ink only or only the highlighter; tables, pictures and sticky notes are safe until you switch them on. Its bar has an
+  icon for each kind: tap to switch it on or off, hold for only that kind.
+  Each tool's settings sit in a fold-away bar, so the toolbar stays short; two quick taps on a
+  tool open all of them
 - **Four pens**: ballpoint, fountain (pressure and speed shape the line), calligraphy (a flat nib whose
   angle you set) and brush (from hair-thin to very thick). Each keeps its own colour, widths and pressure sensitivity, and
   the settings of the pens, highlighter and laser have a sheet to try them on while you change them. Save up
@@ -68,9 +70,10 @@ is about 47 MB; AI models are separate, optional downloads.
   The eraser and the lasso count these and held lines as handwriting
 - **Insert space**: drag down to push everything below down, or up to close a gap, on pages and on the
   canvas. What no longer fits on a page goes to a new page right after it
-- **Shapes**: 34 of them behind the + in the shape tool's bar: lines and arrows, flat shapes from triangle to heart, solids with their
+- **Shapes**: 36 of them behind the + in the shape tool's bar: lines and arrows, flat shapes from triangle to heart, solids with their
   hidden edges dashed, sine, cosine, parabola and cubic curves, 2D and 3D axes, braces and speech bubbles. Curves, connected
   lines and polygons are drawn point by point: drag the first line, tap the next points, tap the last one again to finish.
+  Pick a fill and its opacity in the card and closed shapes start with it, with or without a border. The last shape picked there stays in the bar.
   Any placed shape can be changed later: tap it and pull its dots (each ray of the axes, the ends, height and period of a
   wave, the corners of a polygon, a rectangle's rounding), or change its colours, fill and its opacity, line type and thickness. Dashed red
   lines show when it lines up with something else, or is exactly as wide as high
@@ -88,6 +91,11 @@ is about 47 MB; AI models are separate, optional downloads.
 - **Lasso** (freehand or rectangle; with **Select on touch** it picks everything it so much as touches): move, resize, rotate (with a live slider), flip horizontally or
   vertically (typed text stays readable), duplicate, recolour, change thickness, pen or line style
   (dashed, dotted), line up, bring to front or back, lock (the lasso then passes it by; with **Lock** in its bar on, it picks and changes locked things like any other), copy, cut, paste, delete. It can pick only some kinds of things, such as only handwriting. A short bar beside what you picked, with similar actions grouped in small menus. Hold and drag its buttons to rearrange them, put them in the **⋯** menu or hide them
+- **Annotation layers**: open Layers from the notebook menu to keep writing and corrections separate across a notebook.
+  Add, rename, reorder, show, hide or lock layers; choose the active editable layer for new writing. The eraser and
+  lasso can work on this layer or all visible layers, and the lasso can move a selection to another editable layer.
+  The highlighter stays below writing, and the PDF background stays underneath. Visual exports leave hidden layers out;
+  editable backups retain all layers.
 - **Screenshot**: draw around any part of a page, or pick something first, and copy or share it as a picture, with the
   paper or on a transparent background
 - **Tidy up handwriting**: lasso your writing and pick Writing → Tidy up. Sloping lines become level, words get
@@ -355,8 +363,9 @@ uses by `tools/fonts/build_fonts.py`.
 
 ## Contributing
 
-Bug reports and pull requests are welcome. Please open an issue first for larger changes. To work on something
-from the [roadmap](https://github.com/users/Parth-Kinkar/projects/5), leave a comment on its issue; if it has none yet, open one.
+Bug reports and pull requests are welcome. For a feature, please open an issue first (or comment on the one from the
+[roadmap](https://github.com/users/Parth-Kinkar/projects/5)) and wait until it's assigned to you, so nobody builds the
+same thing twice. Small bug fixes need no issue. The details are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Support
 

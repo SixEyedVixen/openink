@@ -1,17 +1,22 @@
 package io.github.parthkinkar.openink.ui
 
 import android.graphics.Bitmap
+import android.util.Log
 import io.github.parthkinkar.openink.canvas.Brushes
 import io.github.parthkinkar.openink.canvas.InfiniteCanvasView
 import io.github.parthkinkar.openink.canvas.InkSurfaceView
 import io.github.parthkinkar.openink.canvas.PagedCanvasView
 import io.github.parthkinkar.openink.canvas.LinkMarks
+import io.github.parthkinkar.openink.canvas.PendingLayerReads
+import io.github.parthkinkar.openink.canvas.readVisibilityKey
+import io.github.parthkinkar.openink.model.NOTES_LAYER_ID
 import io.github.parthkinkar.openink.model.NotebookKind
 import io.github.parthkinkar.openink.model.PageTemplate
 import io.github.parthkinkar.openink.storage.DiskDispatcher
 import io.github.parthkinkar.openink.storage.LibraryRepository
 import io.github.parthkinkar.openink.storage.NotebookStore
 import androidx.ink.strokes.Stroke
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,12 +46,31 @@ class EditorSession(
 
     private val dirtyRegions = mutableSetOf<String>()
     private var structureDirty = false
+    private val layerSaves = LayerSaveRevisions()
+    private val inFlight = LayerSaveInFlight()
+    private var attached = false
+    private var layerRetryCount = 0
+    /** A layer-related save failed. True when a retry was scheduled while this editor is open. */
+    var onLayerSaveFailed: (Boolean) -> Unit = {}
+    private var loadingLayers = false
+    private val readVisibility = LayerReadVisibilityRevision()
+    private var pendingReadToken: Long? = null
+    private var readDirty = false
     private var thumbnailDirty = false
     private var pending: Job? = null
 
     /** Loads the notebook from disk (on the disk thread) into [surface]. */
     suspend fun load() {
-        val info = withContext(DiskDispatcher) { store.readInfo(notebookId) }
+        val pendingAtLoad = PendingLayerReads.token(notebookId)
+        val (info, layers) = withContext(DiskDispatcher) { store.readInfo(notebookId) to store.readLayers(notebookId) }
+        // Resolve layer membership before any content or input reaches the surface. Loading is not an edit.
+        loadingLayers = true
+        readVisibility.reset(layers.readVisibilityKey())
+        try {
+            surface.setLayerState(layers, NOTES_LAYER_ID)
+        } finally {
+            loadingLayers = false
+        }
         when (val s = surface) {
             is PagedCanvasView -> {
                 val pages = withContext(DiskDispatcher) {
@@ -63,9 +87,19 @@ class EditorSession(
                 s.setContent(info.style, tiles)
             }
         }
+        PendingLayerReads.recoveredRegistry(notebookId, readVisibility.key, pendingAtLoad)
+    }
+
+    /** Layer membership can also change in a region-only save (e.g. Undo of Move). */
+    private fun protectReadOfEdits() {
+        if (readVisibility.key.isNotEmpty() && !readDirty) {
+            pendingReadToken = PendingLayerReads.begin(notebookId, readVisibility.key)
+            readDirty = true
+        }
     }
 
     fun regionModified(key: String) {
+        protectReadOfEdits()
         dirtyRegions += key
         // A page notebook's thumbnail shows its first page only.
         if ((surface as? PagedCanvasView)?.isCover(key) != false) thumbnailDirty = true
@@ -73,9 +107,41 @@ class EditorSession(
     }
 
     fun structureChanged() {
+        protectReadOfEdits()
         structureDirty = true
         thumbnailDirty = true
         schedule()
+    }
+
+    /** The registry is notebook-wide; a change without any changed ink still needs saving.
+     * Return true only when the visible text projection changed, not for rename/lock/reorder. */
+    fun layersChanged(): Boolean {
+        if (loadingLayers) return false
+        val key = surface.layerRegistry.readVisibilityKey()
+        val visibilityChanged = readVisibility.update(key)
+        if (visibilityChanged) {
+            pendingReadToken = PendingLayerReads.begin(notebookId, key)
+            readDirty = true
+        }
+        layerSaves.changed()
+        layerRetryCount = 0
+        thumbnailDirty = true
+        schedule()
+        return visibilityChanged
+    }
+
+    /** A kept tab can resume a failed save when it is opened again. Don't replay a closed
+     * editor's snapshots behind a newly opened session for the same notebook. */
+    fun attach() {
+        attached = true
+        layerRetryCount = 0
+        if (layerSaves.capture() != null || dirtyRegions.isNotEmpty() || structureDirty || thumbnailDirty) schedule()
+    }
+
+    fun detach() {
+        attached = false
+        pending?.cancel()
+        pending = null
     }
 
     private fun schedule() {
@@ -91,15 +157,27 @@ class EditorSession(
         pending?.cancel()
         pending = null
         if (!::surface.isInitialized) return
-        if (dirtyRegions.isEmpty() && !structureDirty && !thumbnailDirty) return
+        val layerRevision = layerSaves.capture()
+        if (dirtyRegions.isEmpty() && !structureDirty && !thumbnailDirty && layerRevision == null) return
+        // Keep including the registry while an earlier registry write is unconfirmed. This
+        // lets a newer queued region save recover even if the previous definition write failed.
+        val layers = surface.layerRegistry.takeIf { layerRevision != null }
+        val readToken = pendingReadToken.takeIf { readDirty }
+        val footprint = inFlight.current(
+            LayerSaveFootprint(dirtyRegions.toSet(), structureDirty, thumbnailDirty),
+            registryUnconfirmed = layerRevision != null || readToken != null,
+        )
+        val savedDirtyRegions = footprint.regions
+        val savedStructureDirty = footprint.structure
+        val savedThumbnailDirty = footprint.thumbnail
 
         val writes: List<() -> Unit>
         val thumbnail: ((Bitmap) -> Unit) -> Unit
         when (val s = surface) {
             is PagedCanvasView -> {
-                val pages = if (structureDirty) s.savedPages() else null
-                val strokes = dirtyRegions.mapNotNull { id -> s.strokesOf(id)?.let { id to it } }
-                val elements = dirtyRegions.mapNotNull { id -> s.elementsOf(id)?.let { id to it } }
+                val pages = if (savedStructureDirty) s.savedPages() else null
+                val strokes = savedDirtyRegions.mapNotNull { id -> s.strokesOf(id)?.let { id to it } }
+                val elements = savedDirtyRegions.mapNotNull { id -> s.elementsOf(id)?.let { id to it } }
                 // The notebook's default style for new pages follows the first page.
                 val defaultStyle = s.pageList().firstOrNull()?.style ?: io.github.parthkinkar.openink.model.PageStyle()
                 writes = buildList {
@@ -108,33 +186,75 @@ class EditorSession(
                     for ((pageId, list) in strokes) add { store.writeStrokes(notebookId, pageId, list) }
                     for ((pageId, list) in elements) add { store.writePageElements(notebookId, pageId, list) }
                 }
-                val job = if (thumbnailDirty) s.thumbnailJob() else null
+                val job = if (savedThumbnailDirty) s.thumbnailJob() else null
                 thumbnail = { save -> job?.invoke(offscreenRenderer, THUMB_WIDTH_PX)?.let(save) }
             }
             is InfiniteCanvasView -> {
                 val style = s.style
-                val tiles = dirtyRegions.map { Triple(it, s.strokesOf(it), s.elementsOf(it)) }
+                val tiles = savedDirtyRegions.map { Triple(it, s.strokesOf(it), s.elementsOf(it)) }
                 writes = buildList {
-                    if (structureDirty) add { store.writeInfo(notebookId, NotebookStore.Info(NotebookKind.CANVAS, style, emptyList())) }
+                    if (savedStructureDirty) add { store.writeInfo(notebookId, NotebookStore.Info(NotebookKind.CANVAS, style, emptyList())) }
                     for ((key, list, objects) in tiles) add { store.writeTile(notebookId, key, list, objects) }
                 }
-                val job = if (thumbnailDirty) s.thumbnailJob() else null
+                val job = if (savedThumbnailDirty) s.thumbnailJob() else null
                 thumbnail = { save -> job?.invoke(offscreenRenderer, THUMB_WIDTH_PX, THUMB_HEIGHT_PX)?.let(save) }
             }
             else -> return
         }
+        val saveId = inFlight.queued(footprint)
         dirtyRegions.clear()
+        readDirty = false
         structureDirty = false
         thumbnailDirty = false
 
         scope.launch(DiskDispatcher) {
-            writes.forEach { it() }
-            thumbnail { bitmap ->
-                store.writeThumbnail(notebookId, bitmap)
-                bitmap.recycle()
+            try {
+                saveLayersAroundRegions(
+                    layers,
+                    read = { store.readLayers(notebookId) },
+                    write = { store.writeLayers(notebookId, it) },
+                    saveRegions = { writes.forEach { it() } },
+                )
+                thumbnail { bitmap ->
+                    try { store.writeThumbnail(notebookId, bitmap) } finally { bitmap.recycle() }
+                }
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                val handled = withContext(Dispatchers.Main) {
+                    inFlight.done(saveId)
+                    // An earlier ordinary region job can fail while a registry change is
+                    // now pending. Treat that as part of the same outstanding layer save.
+                    if (layerRevision == null && layerSaves.capture() == null && readToken == null) return@withContext false
+                    Log.e("OpeninkLayers", "Couldn't save layer changes", failure)
+                    // Mark the *keys*, not the snapshots, dirty again; the next flush must
+                    // capture current geometry and registry, never overwrite later edits.
+                    dirtyRegions += savedDirtyRegions
+                    // Retry includes the newest outstanding read fence, not a stale snapshot.
+                    if (pendingReadToken != null) readDirty = true
+                    structureDirty = structureDirty || savedStructureDirty
+                    thumbnailDirty = thumbnailDirty || savedThumbnailDirty
+                    // Revision remains unconfirmed. Retry once while this editor is open;
+                    // an explicitly triggered newer save will also reconcile the registry.
+                    val retry = attached && (pending != null || layerRetryCount == 0)
+                    if (retry && pending == null) {
+                        layerRetryCount++
+                        schedule()
+                    }
+                    onLayerSaveFailed(retry)
+                    true
+                }
+                if (!handled) throw failure
+                return@launch
             }
             // After the files are written, so the library reloads the new thumbnail.
             withContext(Dispatchers.Main) {
+                inFlight.done(saveId)
+                layerSaves.persisted(layerRevision)
+                if (readToken != null) {
+                    PendingLayerReads.saved(notebookId, readToken)
+                    if (pendingReadToken == readToken) pendingReadToken = null
+                }
+                if (layerSaves.capture() == null) layerRetryCount = 0
                 notesOf?.let { library.addSideNotes(notebookId, it, nightMode) }
                 library.markModified(notebookId)
             }

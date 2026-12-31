@@ -373,8 +373,11 @@ object ElementPainter {
         val fill = e.fillArgb?.let { c -> Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c } }
         // Several see-through lines would be darker where they cross: they're drawn solid and faded together.
         val clear = stroke.alpha
+        // Two points of a polygon are only a line yet: without its border there would be nothing to see.
+        if (clear == 0 && e.shape == ShapeKind.POLYGON && e.points.size <= 4) return drawShape(canvas, box, e.copy(strokeArgb = e.strokeArgb or (0xFF shl 24)))
         if (clear < 255 && e.shape !in ONE_LINE) {
             if (fill != null) for (o in ShapeOutlines.of(e)) if (o.closed) canvas.drawPath(pathOf(o), fill)
+            if (clear == 0) return
             val room = e.strokeWidth * 5 + 8f
             val layer = canvas.saveLayerAlpha(box.left - room, box.top - room, box.right + room, box.bottom + room, clear)
             drawShape(canvas, box, e.copy(strokeArgb = e.strokeArgb or (0xFF shl 24), fillArgb = null))
@@ -407,7 +410,10 @@ object ElementPainter {
                 if (fill != null) for (o in outlines) if (o.closed) canvas.drawPath(pathOf(o), fill)
                 val style = stroke.pathEffect
                 val back = DashPathEffect(floatArrayOf(e.strokeWidth * 1.5f, e.strokeWidth * 2.5f), 0f)
-                for (o in outlines) canvas.drawPath(pathOf(o), stroke.apply { pathEffect = if (o.hidden) back else style })
+                outlines.forEachIndexed { i, o ->
+                    val head = e.shape == ShapeKind.DOUBLE_ARROW && i > 0
+                    canvas.drawPath(pathOf(o), stroke.apply { pathEffect = if (o.hidden) back else style.takeIf { !head } })
+                }
             }
         }
     }

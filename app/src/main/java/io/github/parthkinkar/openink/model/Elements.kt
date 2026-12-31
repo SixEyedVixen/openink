@@ -21,6 +21,26 @@ sealed class Element {
     abstract val width: Float
     abstract val height: Float
     abstract val rotation: Float
+    /** Stable membership in the notebook-wide layer registry (legacy objects belong to Notes). */
+    abstract val layerId: String
+
+    /** Same object, including id and geometry, with different layer membership. */
+    fun withLayer(id: String): Element {
+        val layer = if (isLayerId(id)) id else NOTES_LAYER_ID
+        if (layerId == layer) return this
+        return when (this) {
+            is ImageElement -> copy(layerId = layer)
+            is TextElement -> copy(layerId = layer)
+            is ShapeElement -> copy(layerId = layer)
+            is TapeElement -> copy(layerId = layer)
+            is StickyElement -> copy(layerId = layer)
+            is TableElement -> copy(layerId = layer)
+            is PdfPageElement -> copy(layerId = layer)
+            is TaskMarkElement -> copy(layerId = layer)
+            is LinkMarkElement -> copy(layerId = layer)
+        }
+    }
+
     /** Stays as it is until it's unlocked: the lasso, the eraser and dragging leave it alone. */
     abstract val locked: Boolean
 
@@ -63,6 +83,7 @@ data class ImageElement(
     val cropRight: Float = 1f,
     val cropBottom: Float = 1f,
     val mirrored: Boolean = false,
+    override val layerId: String = NOTES_LAYER_ID,
     override val locked: Boolean = false,
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float) =
@@ -103,6 +124,7 @@ data class TextElement(
     val letterSpacing: Float = 0f,
     val snap: Boolean = false,
     val lineHeight: Float = 0f,
+    override val layerId: String = NOTES_LAYER_ID,
     override val locked: Boolean = false,
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float) =
@@ -120,11 +142,11 @@ enum class ShapeKind(val label: String) {
     CUBOID("Box"), PYRAMID("Pyramid"), PRISM("Prism"), HEMISPHERES("Half spheres"),
     SINE("Sine curve"), COSINE("Cosine curve"), AXES("3D axes"), PARABOLA("Parabola"), CUBIC("Cubic curve"),
     BRACE("Brace"), ARC("Arc"), HEART("Heart"), SPEECH_BOX("Speech box"), SPEECH_BUBBLE("Speech bubble"), THOUGHT("Thought bubble"),
-    AXES_2D("2D axes"),
+    AXES_2D("2D axes"), DOUBLE_ARROW("Double arrow"), SEMICIRCLE("Semicircle"),
 }
 
 /**
- * A clean geometric shape. LINE and ARROW run from the left-middle to the right-middle of the box
+ * A clean geometric shape. LINE, ARROW and DOUBLE_ARROW run from the left-middle to the right-middle of the box
  * (rotate the box to angle them). [lineStyle] is a LineStyle name (SOLID, DASHED, LONG_DASH, DOTTED).
  * [points] are what the user can pull a shape by: for most kinds its corners, x, y, x, y… as fractions
  * of the box (0 = centre, ±0.5 = edge), for some a few numbers of their own (see ShapeOutlines). Empty
@@ -149,6 +171,7 @@ data class ShapeElement(
     val byPen: Boolean = false,
     /** When the pen drew it, if that was during an audio recording (like the writing's [InkMark]). */
     val moment: InkMark? = null,
+    override val layerId: String = NOTES_LAYER_ID,
     override val locked: Boolean = false,
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float) =
@@ -176,6 +199,7 @@ data class TapeElement(
     override val rotation: Float,
     val color: Int,
     val pattern: TapePattern,
+    override val layerId: String = NOTES_LAYER_ID,
     override val locked: Boolean = false,
 ) : Element() {
     val opaqueColor get() = color or 0xFF000000.toInt()
@@ -238,6 +262,7 @@ data class StickyElement(
     val inkBaseWidth: Float = 0f,
     /** Write on the note rather than type in its text box. */
     val writeMode: Boolean = false,
+    override val layerId: String = NOTES_LAYER_ID,
     override val locked: Boolean = false,
 ) : Element() {
     /** The top-left corner of the box (turned with the note). */
@@ -331,12 +356,13 @@ data class TableElement(
     val textArgb: Int = 0xFF1B1B1F.toInt(),
     /** TextFont name of the table's text. */
     val font: String = "SANS",
+    override val layerId: String = NOTES_LAYER_ID,
+    override val locked: Boolean = false,
     /** Names of the rows and columns that stay with them when others are added or removed; empty = never changed ([rowKeys]). */
     val rowIds: List<String> = emptyList(),
     val colIds: List<String> = emptyList(),
     /** Joined cells; they never overlap. Older app versions show the cells apart. */
     val merges: List<TableMerge> = emptyList(),
-    override val locked: Boolean = false,
 ) : Element() {
     val rows get() = rowHeights.size
     val cols get() = colWidths.size
@@ -368,6 +394,7 @@ data class PdfPageElement(
     override val rotation: Float,
     val asset: String,
     val pageIndex: Int,
+    override val layerId: String = NOTES_LAYER_ID,
     override val locked: Boolean = false,
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float) =
@@ -387,6 +414,7 @@ data class TaskMarkElement(
     override val rotation: Float,
     val taskId: String,
     val markSize: Float,
+    override val layerId: String = NOTES_LAYER_ID,
     override val locked: Boolean = false,
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float) =
@@ -421,6 +449,7 @@ data class LinkMarkElement(
     val members: List<String> = emptyList(),
     /** How much of the box at the right isn't what was linked, where that's less than usual (at the page's edge). */
     val room: Float? = null,
+    override val layerId: String = NOTES_LAYER_ID,
     override val locked: Boolean = false,
 ) : Element() {
     override fun placed(cx: Float, cy: Float, width: Float, height: Float, rotation: Float): LinkMarkElement {
