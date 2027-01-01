@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -29,9 +30,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.roundToIntRect
 import io.github.parthkinkar.openink.canvas.ElementPainter
 import io.github.parthkinkar.openink.canvas.ShapeHandles
 import io.github.parthkinkar.openink.canvas.ShapeOutlines
@@ -197,15 +203,27 @@ internal fun ShapeOptions(
     widths: WidthPresets, onWidths: (WidthPresets) -> Unit,
     catalog: Boolean, onCatalog: (Boolean) -> Unit,
 ) = with(state) {
-    val c = Oi.colors
+    // Kept where the popup opened from, so unpinning or picking another shape inside it doesn't move or close it.
+    var catalogAt by remember { mutableStateOf<IntRect?>(null) }
+    val spots = remember { HashMap<ShapeKind, LayoutCoordinates>() }
+    var plusSpot by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    LaunchedEffect(catalog) { if (!catalog) catalogAt = null }
+    fun toggleCatalog(at: LayoutCoordinates?) {
+        if (catalog) onCatalog(false)
+        else { catalogAt = at?.takeIf { it.isAttached }?.boundsInWindow()?.roundToIntRect(); onCatalog(true) }
+    }
     ReorderItems(pins, vertical, onPins) { _, k ->
-        BarChoice(k.label, selected = k == kind, onClick = { onKind(k) }) { tint -> ShapeKindIcon(k, tint) }
+        Box(Modifier.onGloballyPositioned { spots[k] = it }) {
+            BarChoice(k.label, selected = k == kind, onClick = { if (k == kind) toggleCatalog(spots[k]) else onKind(k) }) { tint -> ShapeKindIcon(k, tint) }
+        }
     }
     // Taken from the card with all shapes, without a place of its own.
-    if (kind !in pins) BarChoice(kind.label, selected = true, onClick = {}) { tint -> ShapeKindIcon(kind, tint) }
-    Box {
-        BarChoice("All shapes", selected = catalog, onClick = { onCatalog(!catalog) }) { tint -> SymIcon(Sym.Add, size = 20.dp, tint = tint) }
-        if (catalog) ToolSettingsPopup("Shapes", Sym.Category, vertical, onDismiss = { onCatalog(false) }) { ShapeCatalogContent(state) }
+    if (kind !in pins) Box(Modifier.onGloballyPositioned { spots[kind] = it }) {
+        BarChoice(kind.label, selected = true, onClick = { toggleCatalog(spots[kind]) }) { tint -> ShapeKindIcon(kind, tint) }
+    }
+    Box(Modifier.onGloballyPositioned { plusSpot = it }) {
+        BarChoice("All shapes", selected = catalog, onClick = { toggleCatalog(plusSpot) }) { tint -> SymIcon(Sym.Add, size = 20.dp, tint = tint) }
+        if (catalog) ToolSettingsPopup("Shapes", Sym.Category, vertical, onDismiss = { onCatalog(false) }, near = catalogAt) { ShapeCatalogContent(state) }
     }
     BarDivider(vertical)
     WidthDots(WidthKind.SHAPE, widths.use(style.strokeWidth), vertical) { onWidths(it); onStyle(style.copy(strokeWidth = it.current)) }

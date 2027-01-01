@@ -96,8 +96,8 @@ internal fun <T> ReorderItems(items: List<T>, vertical: Boolean, onMove: (List<T
                             // Taken before the button under it sees it: no tap, and the bar doesn't scroll.
                             while (true) {
                                 val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) { dropped = !change.isConsumed; change.consume(); break }
                                 change.consume()
-                                if (!change.pressed) { dropped = true; break }
                                 way = along(change.position - down.position)
                                 if (abs(way) > slop) hint = false
                             }

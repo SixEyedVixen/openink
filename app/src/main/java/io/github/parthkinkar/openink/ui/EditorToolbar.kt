@@ -599,9 +599,11 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean, room: Dp)
     var pickingColor by remember { mutableStateOf(false) }
     // The tool's settings card (⚙ at the end of the bar); closed when the tool changes.
     var card by remember(tool) { mutableStateOf(false) }
+    // The card with all shapes.
+    var catalog by remember(tool) { mutableStateOf(false) }
     // Or by two quick taps on the tool: then it's beside that button.
     var near by remember(tool) { mutableStateOf<IntRect?>(null) }
-    LaunchedEffect(settingsFor, tool) { if (settingsFor != null && settingsFor.canvasTool() == tool) { near = settingsAt; card = true; onSettingsShown() } }
+    LaunchedEffect(settingsFor, tool) { if (settingsFor != null && settingsFor.canvasTool() == tool) { near = settingsAt; catalog = false; card = true; onSettingsShown() } }
     val current = if (tool == Tool.TEXT) textColor else color
     val pick = if (tool == Tool.TEXT) onTextColor else onColor
 
@@ -620,7 +622,7 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean, room: Dp)
     @Composable
     fun tune(title: String, sym: String, pinned: (@Composable () -> Unit)? = null, content: @Composable () -> Unit) {
         Box {
-            ToolSettingsButton(open = card) { near = null; card = !card }
+            ToolSettingsButton(open = card) { near = null; card = !card; if (card) catalog = false }
             if (card) ToolSettingsPopup(title, sym, vertical, onDismiss = { card = false }, pinned = pinned, near = near) { content() }
         }
     }
@@ -652,8 +654,6 @@ private fun CurrentToolOptions(state: ToolbarState, vertical: Boolean, room: Dp)
         return@with
     }
     FloatingBar {
-        // The card with all shapes.
-        var catalog by remember(tool) { mutableStateOf(false) }
         val endSettings: (@Composable () -> Unit)? = if (tool == Tool.SHAPE) {
             { tune(shapes.kind.label, Sym.Category) { ShapeInspectorContent(shapes, night, paletteId) { card = false; catalog = true } } }
         } else if (tool != Tool.PEN) null else {
