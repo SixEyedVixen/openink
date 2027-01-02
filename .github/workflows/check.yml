@@ -1,0 +1,25 @@
+# Throwaway: tests each branch meant for a pull request.
+name: PR branch checks
+on:
+  push:
+    branches: [tmp-pr-checks]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [unlocked-ink-stays]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.branch }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - run: bash ./gradlew testReleaseTestUnitTest assembleReleaseTest --continue
