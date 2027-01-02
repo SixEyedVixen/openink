@@ -133,6 +133,7 @@ import io.github.parthkinkar.openink.model.leadingTo
 import io.github.parthkinkar.openink.model.target
 import io.github.parthkinkar.openink.settings.ToolbarPosition
 import io.github.parthkinkar.openink.storage.DiskDispatcher
+import io.github.parthkinkar.openink.storage.Stop
 import io.github.parthkinkar.openink.storage.ClipEntry
 import io.github.parthkinkar.openink.sync.OpenNotebooks
 import android.util.Log
@@ -205,12 +206,16 @@ private object ToolMemory {
     var elementsTab = io.github.parthkinkar.openink.storage.LibraryIndex.BUILT_IN
     var elementsPlace = ElementsPlace()
     var elementsPack = ""
-    private var loaded = false
+    private var loaded = -1
 
-    /** Reads the saved choices once per app start; unknown or missing values keep the defaults. */
-    fun load(json: String) {
-        if (loaded) return
-        loaded = true
+    /**
+     * Reads the saved choices once per app start, and again when a saved set of settings replaced
+     * them ([version] went up); unknown or missing values keep the defaults.
+     */
+    fun load(json: String, version: Int) {
+        if (loaded == version) return
+        loaded = version
+        textColor = null
         val o = runCatching { JSONObject(json) }.getOrNull() ?: return
         fun <E : Enum<E>> pick(key: String, values: Array<E>, default: E) = values.firstOrNull { it.name == o.optString(key) } ?: default
         // Before 2.9.0 one colour covered all three tools.
@@ -396,8 +401,8 @@ private object ToolMemory {
 internal enum class EditorBar { TOOLS, LEFT, RIGHT, ERASER, LASSO }
 
 /** The toolbar's choices, shared by the (at most two) notebooks on screen. Opens with the pen. */
-class EditorTools(saved: String) {
-    init { ToolMemory.load(saved) }
+class EditorTools(saved: String, version: Int) {
+    init { ToolMemory.load(saved, version) }
     var tool by mutableStateOf(Tool.PEN)
     var colors by mutableStateOf(ToolMemory.colors)
     var widths by mutableStateOf(ToolMemory.widths)
@@ -502,9 +507,11 @@ fun EditorScreen(
     /** Its tab was left a moment ago: the canvas is still there, with its undo steps. */
     val kept = remember(notebookId) { if (sideNotesOf == null) pane.ready.take(notebookId) else null }
     val session = remember(notebookId) {
-        kept?.session ?: EditorSession(notebookId, app.notebookStore, app.library, app.appScope, sideNotesOf)
+        kept?.session ?: EditorSession(notebookId, app.notebookStore, app.library, app.appScope, sideNotesOf, alone = { !split.split.open })
     }
     var loaded by remember(notebookId) { mutableStateOf(kept != null) }
+    /** The first pages are on screen, the others still loading: look and scroll, but don't edit yet. */
+    var firstPagesShown by remember(notebookId) { mutableStateOf(false) }
     var layerRevision by remember(notebookId) { mutableIntStateOf(0) }
     var showLayers by remember(notebookId) { mutableStateOf(false) }
     var moveLayers by remember(notebookId) { mutableStateOf<LayerMoveRequest?>(null) }
@@ -621,6 +628,9 @@ fun EditorScreen(
     /** The page being saved as a template of the user's own. */
     var templatePageId by remember { mutableStateOf<String?>(null) }
     var showPageManager by remember { mutableStateOf(false) }
+    // Importing a PDF into this notebook: the page it goes after while that's asked, and its first page once it's in.
+    var importAfter by remember(notebookId) { mutableStateOf<String?>(null) }
+    var importedPage by remember(notebookId) { mutableStateOf<String?>(null) }
     // The rail belongs to this notebook/pane. Remember the user's choice even when a
     // temporarily narrow pane cannot fit it; do not persist an automatic hide.
     // A tab kept in memory brings its bar with it, so nothing moves when it comes back.
@@ -678,6 +688,7 @@ fun EditorScreen(
             onHistoryChanged = { u, r -> canUndo = u; canRedo = r; viewportTick++ }
             onRegionModified = { id ->
                 session.regionModified(id)
+                Places.stayed(notebookId)
                 marksTick++
                 // A committed edit invalidates just its page. No scanning snapshots
                 // or rendering on the ink path, and no work while the rail is hidden.
@@ -1146,17 +1157,36 @@ fun EditorScreen(
             tool = Tool.ERASER
         }
     }
+    // ---- Back and Forward: the places jumped from ----------------------------------------------
+
+    fun stopHere(at: InkSurfaceView.Left) = Stop(notebookId, at.pageId, at.page, at.view)
+    /** Still there: its page, or the notebook it's in. */
+    fun exists(stop: Stop) = if (stop.notebookId != notebookId) app.library.state.value.notebook(stop.notebookId) != null
+        else stop.pageId == null || surface.regionNumber(stop.pageId) != null
+    /** Goes to the place before (or after) the last jump; a notebook left through a link reopens where it was left. */
+    fun travel(back: Boolean) {
+        if (!loaded) return
+        commitTyping()
+        val here = surface.placeNow() ?: return
+        val to = Places.go(notebookId, stopHere(here), back, ::exists) ?: return
+        if (to.notebookId != notebookId) onOpenNotebook(to.notebookId)
+        else to.view?.let { surface.restoreView(it); scrollTick++ }
+    }
     SideEffect {
+        surface.onJumped = { from, always -> Places.jumped(notebookId, stopHere(from), from.at, always) { surface.isNear(it.pageId, it.view) && it.notebookId == notebookId } }
+        surface.doubleTapZoom = settings.doubleTapZoom
         surface.fingerTapsOn = settings.fingerTaps && (settings.twoFingerTap != TapAction.NONE || settings.threeFingerTap != TapAction.NONE)
         surface.onFingersTapped = { fingers ->
             val action = if (fingers == 2) settings.twoFingerTap else settings.threeFingerTap
             // View-only: nothing that edits or picks a tool.
-            if (!viewOnly || action == TapAction.NIGHT) when (action) {
+            if (!viewOnly || action in setOf(TapAction.NIGHT, TapAction.BACK, TapAction.FORWARD)) when (action) {
                 TapAction.UNDO -> { commitTyping(); surface.undo() }
                 TapAction.REDO -> { commitTyping(); surface.redo() }
                 TapAction.LAST_TOOL -> { commitTyping(); if (lastTool.toolId() in settings.visibleTools) tool = lastTool }
                 TapAction.ERASER -> { commitTyping(); flipEraser(settings.visibleTools) }
                 TapAction.NIGHT -> { nightMode = !nightMode; app.library.setNightMode(notebookId, nightMode) }
+                TapAction.BACK -> travel(back = true)
+                TapAction.FORWARD -> travel(back = false)
                 TapAction.NONE -> {}
             }
         }
@@ -1210,15 +1240,17 @@ fun EditorScreen(
     val viewOnlyNow by rememberUpdatedState(viewOnly)
     LaunchedEffect(notebookId) {
         if (meta != null) app.settings.noteOpened(notebookId)
+        Places.opened(notebookId, withContext(DiskDispatcher) { app.placeTrails.get(notebookId) })
         // A kept tab still has its view, its zoom and its Pages bar.
         if (kept == null) {
             val saved = withContext(DiskDispatcher) { app.viewStates.get(notebookId) }
-            session.load()
-            if (saved != null) {
-                zoomLocked = saved.zoomLocked
-                // Reopen where the notebook was left, unless a search result says where to go.
-                if (searchJump == null && taskJump == null && noteJump?.pageId == null && noteJump?.pageIndex == null && noteJump?.spot == null) surface.restoreView(saved)
-            }
+            // Reopen where the notebook was left, unless a search result says where to go.
+            val jump = searchJump != null || taskJump != null || noteJump?.pageId != null || noteJump?.pageIndex != null || noteJump?.spot != null
+            fun restore() { if (saved != null && !jump) surface.restoreView(saved) }
+            if (saved != null) zoomLocked = saved.zoomLocked
+            // Side by side, the pages wait for each other as before: writing on the other side comes first.
+            if (jump || surface !is PagedCanvasView || split.split.open) { session.load(); restore() }
+            else session.load(saved?.regionKey) { restore(); firstPagesShown = true }
             pagesRailOpen = surface is PagedCanvasView && saved?.pagesRailOpen == true
             railPreferenceLoaded = true
         }
@@ -1232,7 +1264,8 @@ fun EditorScreen(
     fun saveView() {
         if (!loaded || !railPreferenceLoaded || app.library.state.value.notebook(notebookId) == null) return // still the opening view, not where the user left it (or empty side notes)
         val view = surface.currentView(zoomLocked)?.copy(pagesRailOpen = pagesRailOpen) ?: return
-        app.appScope.launch(DiskDispatcher) { app.viewStates.put(notebookId, view) }
+        val trail = Places.trail(notebookId)
+        app.appScope.launch(DiskDispatcher) { app.viewStates.put(notebookId, view); app.placeTrails.put(notebookId, trail) }
     }
     val saveViewNow by rememberUpdatedState(::saveView)
 
@@ -1275,15 +1308,12 @@ fun EditorScreen(
         if (app.library.state.value.notebook(id) == null) return
         commitTyping()
         if (split.showElsewhere(pane.second, id, pageId, pageIndex, spot)) return // it's open beside this one
-        val here = (surface as? PagedCanvasView)?.currentPageIndex()
-        val label = "Back to ${title.ifEmpty { "the last note" }}" + if (here != null) " · p. ${here + 1}" else ""
         if (id == notebookId) {
             val key = pageId ?: pageIndex?.let { (surface as? PagedCanvasView)?.pageList()?.getOrNull(it)?.id }
             if (key == null && spot == null) return
-            NoteJump.push(NoteJump.Back(notebookId, label, here, surface.currentView(zoomLocked), notebookId))
-            showPlace(surface, key, null, spot)
+            surface.jumping(always = true) { showPlace(surface, key, null, spot) }
         } else {
-            NoteJump.push(NoteJump.Back(notebookId, label, here, null, id))
+            surface.placeNow()?.let { Places.followed(stopHere(it).copy(view = null), id) }
             NoteJump.open(NoteJump.Target(id, pageId, pageIndex, spot))
             onOpenNotebook(id)
         }
@@ -1329,37 +1359,20 @@ fun EditorScreen(
     /** Goes to a place in this notebook, with the pill that leads back to where the user was. */
     fun goWithWayBack(canvas: PagedCanvasView, page: Int, y: Float?) {
         commitTyping()
-        val here = canvas.currentPageIndex()
-        NoteJump.push(NoteJump.Back(notebookId, "Back to p. ${here + 1}", here, canvas.currentView(zoomLocked), notebookId))
-        canvas.showPlaceOnPage(page, y)
+        canvas.jumping(always = true) { canvas.showPlaceOnPage(page, y) }
     }
 
-    // Where the drag of the fast-scroll handle began, and the way back an earlier drag left with the page it ended on.
-    var flyFrom by remember(notebookId) { mutableStateOf<NoteJump.Back?>(null) }
-    var flown by remember(notebookId) { mutableStateOf<Pair<NoteJump.Back, Int>?>(null) }
+    // Where the drag of the fast-scroll handle began.
+    var flyFrom by remember(notebookId) { mutableStateOf<InkSurfaceView.Left?>(null) }
     fun flyStart(canvas: PagedCanvasView) {
         commitTyping()
-        val here = canvas.currentPageIndex()
-        flyFrom = NoteJump.Back(notebookId, "Back to p. ${here + 1}", here, canvas.currentView(zoomLocked), notebookId)
+        flyFrom = canvas.placeNow()
     }
     fun flyEnd(canvas: PagedCanvasView) {
-        val from = flyFrom ?: return
+        flyFrom?.let { canvas.onJumped(it, false) }
         flyFrom = null
-        val to = canvas.currentPageIndex()
-        val earlier = flown?.takeIf { it.first === NoteJump.back(notebookId) }
-        when (FastScroll.wayBack(from.page ?: return, to, earlier?.first?.page, earlier?.second)) {
-            FastScroll.WayBack.NEW -> { NoteJump.push(from); flown = from to to }
-            FastScroll.WayBack.KEEP -> flown = earlier?.copy(second = to)
-            FastScroll.WayBack.DROP -> { NoteJump.pop(); flown = null }
-            FastScroll.WayBack.NONE -> {}
-        }
     }
 
-    /** Between a linked note and its passage: goes there when it's out of view, with a way back. */
-    fun leaveWayBack() {
-        val here = (surface as? PagedCanvasView)?.currentPageIndex()
-        NoteJump.push(NoteJump.Back(notebookId, if (here != null) "Back to p. ${here + 1}" else "Back to where you were", here, surface.currentView(zoomLocked), notebookId))
-    }
     SideEffect {
         surface.typedNote = stickyEditing?.element
         surface.onReferenceTap = { _, note ->
@@ -1367,15 +1380,15 @@ fun EditorScreen(
             val link = note.link
             if (link == null || !surface.hasPassage(link)) Toast.makeText(context, "The page of this passage isn't in this notebook", Toast.LENGTH_SHORT).show()
             else {
-                if (!surface.isInView(link.region, link.bounds)) leaveWayBack()
-                surface.showPassage(link)
+                if (surface.isInView(link.region, link.bounds)) surface.showPassage(link)
+                else surface.jumping(always = true) { surface.showPassage(link) }
             }
         }
         surface.onPassageTap = { key, note ->
             commitTyping()
             val open = note.opened()
             if (note.folded) surface.toggleSticky(key, note)
-            if (!surface.isNoteInView(key, open)) { leaveWayBack(); surface.showNote(key, open) }
+            if (!surface.isNoteInView(key, open)) surface.jumping(always = true) { surface.showNote(key, open) }
             else if (!note.folded) surface.showNote(key, open)
         }
     }
@@ -1403,13 +1416,6 @@ fun EditorScreen(
                 }
             }
         }
-    }
-
-    /** Back to where a link was followed from: that notebook reopens where it was left. */
-    fun jumpBack(back: NoteJump.Back) {
-        commitTyping()
-        NoteJump.pop()
-        if (back.notebookId == notebookId) back.view?.let(surface::restoreView) else onOpenNotebook(back.notebookId)
     }
 
     /** Finishes the text box being typed in and picks a note to link it to. */
@@ -1480,6 +1486,7 @@ fun EditorScreen(
 
     // If the current tool was hidden in Settings, switch to the first visible drawing tool.
     LaunchedEffect(settings.toolOrder, settings.hiddenTools) { tools.toolsNow = null }
+    LaunchedEffect(settings.toolbarReset) { if (settings.toolbarReset) { tools.bar(EditorBar.TOOLS).onLayout(null); app.settings.toolbarResetDone() } }
     val toolOrder = tools.toolsNow?.first ?: settings.toolOrder
     val hiddenTools = tools.toolsNow?.second ?: settings.hiddenTools
     val visibleTools = toolOrder.filter { it !in hiddenTools }
@@ -1563,7 +1570,7 @@ fun EditorScreen(
     }
     // Push toolbar choices into the canvas whenever any of them changes. (Keys make this re-run on
     // change; a plain SideEffect would miss changes made inside the toolbar's own composable scope.)
-    LaunchedEffect(surface, loaded, active, tool, colors, paneColors, settings.penPressure, widths, eraserMode, eraserSize, eraserFilter, lassoFilter, lassoTouch, tools.lassoLocked, tools.keepAspect, tools.shapeAspect, tools.shotBackground, tools.selectionBar, tools.shapeBar, tools.bars, tools.shotMode, settings.eraserGrows, stylusOnly, selectMode, viewOnly, shapeKind, lineStyle, shapeStyles, shapeStyle, tools.shapeColours, tools.shapeEditNew, penType, nibAngle, penPressures, favouritePens, textStyle, textColor, optionsOpen, laser, sticky, ruler, tableStyle, tape) {
+    LaunchedEffect(surface, loaded, active, tool, colors, paneColors, settings.penPressure, widths, eraserMode, eraserSize, eraserFilter, lassoFilter, lassoTouch, tools.lassoLocked, tools.shotMode, tools.shotBackground, tools.keepAspect, tools.shapeAspect, tools.selectionBar, tools.shapeBar, tools.bars, settings.eraserGrows, stylusOnly, selectMode, viewOnly, shapeKind, lineStyle, shapeStyles, shapeStyle, tools.shapeColours, tools.shapeEditNew, penType, nibAngle, penPressures, favouritePens, textStyle, textColor, optionsOpen, laser, sticky, ruler, tableStyle, tape) {
         if (active) {
             ToolMemory.colors = colors
             ToolMemory.widths = widths
@@ -1721,7 +1728,7 @@ fun EditorScreen(
     val railPlayerShown = if (pagesRailOpen) app.recordings.player.collectAsState().value?.notebookId == notebookId else false
     val railBottom = railBarChrome.bottom + when {
         railPlayerShown -> 150.dp
-        NoteJump.back(notebookId) != null -> 104.dp
+        !Places.trail(notebookId).isEmpty -> 104.dp
         else -> 60.dp
     }
     val railHeight = (paneHeight - railTop - railBottom).coerceAtLeast(0.dp)
@@ -1739,6 +1746,13 @@ fun EditorScreen(
     ) else stockChrome
     LaunchedEffect(surface, chrome) {
         with(density) { surface.setChromeInsets(chrome.left.toPx(), chrome.top.toPx(), chrome.right.toPx(), chrome.bottom.toPx()) }
+    }
+    // The tool's own bar beside the toolbar (an open Pages bar has left room for it already).
+    val toolBarSpan = if (!viewOnly && !railInPane && (optionsOpen || elementsBar)) BarSpan else 0.dp
+    LaunchedEffect(surface, toolBarSpan, position, area.atLeft, area.atTop, area.atRight, area.atBottom) {
+        val px = with(density) { toolBarSpan.toPx() }
+        fun on(side: ToolbarPosition, touches: Boolean) = if (position == side && touches) px else 0f
+        surface.setToolBarInsets(on(ToolbarPosition.LEFT, area.atLeft), on(ToolbarPosition.TOP, area.atTop), on(ToolbarPosition.RIGHT, area.atRight), on(ToolbarPosition.BOTTOM, area.atBottom))
     }
     LaunchedEffect(surface, railDrawn) {
         railTracking[0] = railDrawn
@@ -1933,8 +1947,12 @@ fun EditorScreen(
         }
     }
 
-    /** Something was dragged from the library bar and let go [at] this place on the screen: only the page takes it. */
+    // Where the library's panel is on the screen, while it's open.
+    val panelAt = remember { arrayOf<androidx.compose.ui.geometry.Rect?>(null) }
+
+    /** Something was dragged from the library bar and let go [at] this place on the screen: the page takes it, the panel over it doesn't. */
     fun dropFromLibrary(item: io.github.parthkinkar.openink.storage.LibraryItem, at: androidx.compose.ui.geometry.Offset) {
+        if (panelAt[0]?.contains(at) == true) return
         val corner = IntArray(2).also(surface::getLocationOnScreen)
         val x = at.x - corner[0]
         val y = at.y - corner[1]
@@ -2300,7 +2318,8 @@ fun EditorScreen(
           railHost = true,
       ) {
         if (!loaded) {
-            CircularProgressIndicator(Modifier.align(Alignment.Center))
+            if (!firstPagesShown) CircularProgressIndicator(Modifier.align(Alignment.Center))
+            else LoadingPagesPill(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
         }
 
         // The slim bar uses its own clipped, pane-local rectangle over the canvas.
@@ -2328,7 +2347,7 @@ fun EditorScreen(
                     split.touched(pane.second, stylus = false)
                     if (pane.active) {
                         commitTyping()
-                        surface.goToPagePreservingZoom(id)
+                        surface.jumping { surface.goToPagePreservingZoom(id) }
                     }
                 },
                 onOpenFullPages = {
@@ -2342,6 +2361,7 @@ fun EditorScreen(
                         number = number, canDelete = railPages.size > 1, size = size, editable = !viewOnly, bookmarked = page.bookmarked,
                         onInsertBefore = { surface.indexOfPage(page.id).takeIf { it >= 0 }?.let { insert(it) } },
                         onInsertAfter = { surface.indexOfPage(page.id).takeIf { it >= 0 }?.let { insert(it + 1) } },
+                        onImportPdf = { change { importAfter = page.id } },
                         onDuplicate = { change { surface.indexOfPage(page.id).takeIf { it >= 0 }?.let { surface.duplicatePage(it); surface.goToPage(it + 1) } } },
                         onTemplate = { change { templateFor = page.id; showTemplateEditor = true } },
                         onBookmark = { change { surface.setBookmarked(surface.indexOfPage(page.id), !page.bookmarked) } },
@@ -2434,7 +2454,7 @@ fun EditorScreen(
                 tab = tools.elementsTab, onTab = { tools.elementsTab = it },
                 place = tools.elementsPlace, onPlace = { tools.elementsPlace = it },
                 left = position == ToolbarPosition.RIGHT, top = panelTop, bottom = chrome.bottom + 6.dp,
-                onInsert = ::insertFromLibrary, onClose = { elementsPanel = false },
+                onInsert = ::insertFromLibrary, onPlaced = { panelAt[0] = it }, onClose = { elementsPanel = false },
             )
         }
         if (tasksPanel && !searching) {
@@ -2612,7 +2632,7 @@ fun EditorScreen(
                         zoomLocked = zoomLocked,
                         bookmarked = page != null && paged.isBookmarked(page),
                         onBookmark = { if (page != null) paged.setBookmarked(page, !paged.isBookmarked(page)); scrollTick++ },
-                        onGoToPage = { paged?.goToPage(it) },
+                        onGoToPage = { paged?.run { jumping { goToPage(it) } } },
                         onZoom = surface::setZoomPercent,
                         onZoomToFitPage = surface::zoomToFitPage,
                         onZoomToFitContent = surface::zoomToFitContent,
@@ -2746,11 +2766,19 @@ fun EditorScreen(
                 }
             }
         }
-        NoteJump.back(notebookId)?.let { back ->
-            if (loaded) BackJumpPill(
-                jump = BackJumpUi(back.notebookId, back.label, back.page),
-                onJumpBack = { jumpBack(back) },
-                onDismiss = { NoteJump.dismiss(notebookId) },
+        if (loaded) {
+            val trail = Places.trail(notebookId)
+            fun ui(stop: Stop?) = stop?.let {
+                BackJumpUi(
+                    page = (if (it.notebookId == notebookId) it.pageId?.let(surface::regionNumber) else it.page?.plus(1)),
+                    notebook = if (it.notebookId == notebookId) null else app.library.state.value.notebook(it.notebookId)?.title?.ifEmpty { null } ?: "the last note",
+                )
+            }
+            PlacesPill(
+                trail,
+                back = ui(trail.back.lastOrNull(::exists)), forward = ui(trail.forward.lastOrNull(::exists)),
+                onBack = { travel(back = true) }, onForward = { travel(back = false) },
+                onDismiss = { Places.clear(notebookId) },
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 12.dp, bottom = chrome.bottom + 58.dp),
@@ -2919,7 +2947,8 @@ fun EditorScreen(
 
         if (showPageManager) {
             (surface as? PagedCanvasView)?.let {
-                PageManagerPanel(it, onClose = { showPageManager = false }, onOpenPlace = { page, y -> goWithWayBack(it, page, y) }, onSaveTemplate = { id -> templatePageId = id }, onExportPages = { ids -> ids.forEach(it::keepPage); exportPageIds = ids })
+                PageManagerPanel(it, onClose = { showPageManager = false }, onOpenPlace = { page, y -> goWithWayBack(it, page, y) }, onSaveTemplate = { id -> templatePageId = id }, onExportPages = { ids -> ids.forEach(it::keepPage); exportPageIds = ids },
+                    onImportPdf = { id -> importAfter = id }, imported = importedPage)
             }
             exportPageIds?.let { ids ->
                 // Save first; the export reads from disk on the same thread, after this save.
@@ -2927,6 +2956,17 @@ fun EditorScreen(
                 ExportDialog(notebookId, title, kind, onDismiss = { exportPageIds = null }, pageIds = ids,
                     hasHiddenLayersNow = layerPolicyNow.registry.layers.any { !it.visible })
             }
+        }
+
+        val importInto = surface as? PagedCanvasView
+        importAfter?.takeIf { importInto != null }?.let { after ->
+            PdfInsertFlow(importInto!!, notebookId, after, insert = { at, pages ->
+                if (!viewOnlyNow) {
+                    importInto.insertPages(at, pages)
+                    importInto.jumping { importInto.goToPage(at) }
+                    importedPage = pages.first().id
+                }
+            }, onDone = { importAfter = null })
         }
 
         templatePageId?.let { id ->

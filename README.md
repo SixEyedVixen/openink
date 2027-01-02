@@ -139,7 +139,7 @@ is about 47 MB; AI models are separate, optional downloads.
   hold a picture or sticky note to select it
 - **Stickers and elements** (star, rearrange, move or delete each one): a library that keeps what you save with the lasso (writing, shapes, tables, pictures; it
   stays editable) and pictures you import (PNG, WebP, simple SVG). Tap one to insert it or drag it to its place.
-  The library's own bar beside the toolbar has what you used, saved or copied lately, one tap from the page; copies leave it
+  The library's own bar beside the toolbar has what you used, saved or copied lately: tap one, or drag it onto the page; copies leave it
   after three days unless you save them to a pack. Packs, favourites, names and tags keep it tidy; a pack can be saved as a file and opened on another tablet. Callouts,
   arrows, checkboxes and study labels are included. It's in the notes folder, but not synced to Drive
 - **Tables**: tap or drag with the table tool; header row and column, border width and colour, fill.
@@ -170,6 +170,9 @@ is about 47 MB; AI models are separate, optional downloads.
 - **PDF import**: open any PDF as a notebook and write on it, sharp at any zoom. Use
   "Share → Openink" from other apps; for PowerPoint or Word files, share them as a PDF from
   PowerPoint, Google Slides or WPS
+- **Import a PDF into your notes**: add the slides or a worksheet to a notebook you're already writing in. Tap
+  Import PDF in the page organizer, or in the ⋮ menu of any page. Take the whole PDF or only some pages, put them
+  after any page, and undo it in one step. Several PDFs at once work too
 - **Tabs**: every notebook you open gets a tab at the top. Switch with a tap; the one you came from is
   back at once, with its undo steps. Two notes side by side share a tab with both names. Up to 10, still
   there after a restart. Drag to reorder, or hold a tab to close the others, open it beside this one or
@@ -194,6 +197,9 @@ is about 47 MB; AI models are separate, optional downloads.
   Interrupted uploads carry on where they stopped instead of starting over.
   Openink can only see the files it created there. Works across devices; when two devices change
   the same notebook, both versions are kept
+- **Your settings on any device**: switch on "Save this device's settings" and your settings, pens, colours and
+  toolbar are kept in your Drive under the device's name. Use them on a new or second device when you choose to, and
+  go back if you don't like it. Devices never change each other's settings. Also works with a file, without an account
 - **Notes folder**: pick a folder on the tablet or an SD card and Openink also saves every notebook there by
   itself, without any account, so Syncthing or a NAS app can pick it up. It holds the editable notes and,
   if you like, a PDF copy of each in the same folders as in your library. Deleted notebooks stay there
@@ -211,6 +217,9 @@ is about 47 MB; AI models are separate, optional downloads.
 - **Fast-scroll handle**: scroll a little and a handle shows at the edge. Drag it with a finger or the pen
   to fly through a long notebook or PDF; it shows the page number, the PDF's chapter and your bookmarks,
   and "Back to p. N" returns you to where you were
+- **Back and forward**: look something up on another page and come back with one tap, then go forward
+  again. Works after links, page numbers, the Pages bar, search, the lists of highlights and contents,
+  and on the infinite canvas after the minimap. Each notebook remembers its places on this tablet
 - **Library**, redesigned for tablets in landscape and portrait: a sidebar (or a narrow rail) with
   Home, All folders, All notebooks, Recent, Favourites and your tags; Home picks up where you left off
   ("Jump back in") and shows your latest folders and notebooks. Nested folders with colours, tags,
@@ -270,9 +279,10 @@ is about 47 MB; AI models are separate, optional downloads.
   forest birds, stream, fireplace, café, night crickets and train. Or add your own audio files
   (MP3, WAV, FLAC, OGG, M4A). Sounds play during focus only and pause for breaks, for other apps'
   audio and when headphones are unplugged
-- **Focus stats** (**Stats** at the top of Home or on the timer card, or Settings → Focus): your focus time today, this
-  week, this month and in total, a streak, a calendar with a stronger colour for more focus time, a
-  chart per week or month, and the time per notebook and linked task. Tap a day for its sessions,
+- **Focus stats** (**Stats** at the top of Home or on the timer card, or Settings → Focus): a ring that fills
+  up towards your daily goal, a ring for each day of the week, your streak and totals. Every notebook has
+  its own colour: in the rings, the chart per week or month, the list of notebooks and the line of a
+  day's sessions. Also the time per linked task, the hours you focus most, and a calendar. Tap a day for its sessions,
   delete one, or add time you studied away from the tablet. Optional daily goal; copy or share a
   day, week or month as text for a journal. Stopping early keeps the time, but isn't a session.
   Works offline, and syncs through your own Drive if you use it
@@ -295,8 +305,10 @@ is about 47 MB; AI models are separate, optional downloads.
   colours don't change
 - **Reopens where you left off**: every notebook and canvas remembers its position, zoom and
   zoom lock on this tablet
+- **Double tap to zoom**: two quick taps with a finger show the whole page, two more make it as
+  wide as the screen. On the infinite canvas: everything, then 100% where you tapped. Works while fingers only scroll ("Stylus only", or view-only)
 - **Finger taps**: tap the page with two fingers to undo and with three to redo, or give them another
-  job (last tool, eraser, night mode, nothing). Some tablets keep three-finger touches for their own
+  job (last tool, eraser, night mode, back, forward, nothing). Some tablets keep three-finger touches for their own
   gestures; switch those off in Android's settings to use them here
 - **Button names**: hold the pen just above a button in a notebook to see what it does
 - **Hover previews**: hold the pen just above a notebook in the library, a page in the page manager

@@ -144,6 +144,7 @@ object Features {
 
         // ---- PDFs and export
         Feature("Import a PDF", Topic.PDF, "In the library: New, then Import PDF. Or share a PDF to Openink from another app.", "open pdf, annotate pdf, textbook, slides, powerpoint, word, ebook, add pdf, several pdfs, merge pdf", lib("HOME")),
+        Feature("Import a PDF into your notes", Topic.PDF, "In the page organizer: Import PDF. Or in a page's ⋮ menu: Import PDF after. Take all pages or some, and choose where they go.", "insert pdf, add pdf to notebook, existing notebook, middle of notes, pdf between pages, add slides, worksheet, append pdf, combine, merge", at(Spot.PAGES)),
         Feature("Import a folder", Topic.PDF, "In the library: New, then Import folder. Its subfolders come along.", "many pdfs, bulk import, whole folder, move from another app", lib("HOME")),
         Feature("Export as PDF", Topic.PDF, "The whole notebook, this page or chosen pages. A PDF with side notes can take them along, beside its pages or after them.", "share notes, save as pdf, print, export with notes, append notes, send notebook, download, export page, single page, page range", at(Spot.EXPORT)),
         Feature("Export as pictures", Topic.PDF, "PNG pictures, also with a transparent background.", "png, image export, jpg, save as image, transparent", at(Spot.EXPORT)),
@@ -158,8 +159,10 @@ object Features {
 
         // ---- Moving around and reading
         Feature("Zoom", Topic.VIEW, "Pinch with two fingers. Tap the number in the page and zoom chip for presets.", "magnify, enlarge, fit page, fit width, zoom in, percent"),
+        Feature("Double tap to zoom", Topic.VIEW, "Tap the page twice with a finger: the whole page, then the page as wide as the screen. Works with Stylus only on, and in view-only.", "fit page, fit content, fit width, whole page, double-tap, quick zoom", set("notebooks_double_tap")),
         Feature("Lock the zoom", Topic.VIEW, "Tap the zoom number after scrolling, then Lock zoom.", "zoom changes, stop zooming, fixed zoom, accidental zoom"),
         Feature("Go to a page", Topic.VIEW, "Tap the page number after scrolling, or open the page manager.", "jump to page, page number, find page", at(Spot.PAGES)),
+        Feature("Back and forward", Topic.VIEW, "After a jump to another page, a small pill at the bottom left leads back, and then forward again.", "history, previous page, last position, where was i, return, go back to page, undo jump, answers at the back"),
         Feature("Night mode", Topic.VIEW, "Shows paper, writing and PDFs dark. Your saved colours don't change.", "dark mode pdf, invert colors, dark page, reading at night, eyes, dark notes", at(Spot.NIGHT)),
         Feature("Pure black night mode", Topic.VIEW, "Black pages and background in place of dark grey.", "amoled, oled, true black, black night, black background in night mode", set("appearance_night_black")),
         Feature("Darken pictures in night mode", Topic.VIEW, "Pictures are shown dark too.", "invert images, bright pictures at night", set("appearance_darken_pics")),
@@ -193,7 +196,7 @@ object Features {
         Feature("Todoist sync", Topic.STUDY, "Your tasks also in Todoist.", "todoist, sync tasks, external to-do", set("todo_sync")),
         Feature("Focus timer", Topic.STUDY, "Focus sessions with breaks.", "pomodoro, study timer, countdown, stopwatch, clock, concentration", at(Spot.FOCUS)),
         Feature("Focus sounds", Topic.STUDY, "Rain, noise, waves and more, in the focus timer's card.", "white noise, rain, music, brown noise, binaural, ambient, lofi, background sound", at(Spot.FOCUS)),
-        Feature("Focus stats", Topic.STUDY, "Your focus time per day, notebook and task, with a calendar, a chart, a daily goal and a streak. Tap Stats beside Focus on Home, or on the focus timer.", "study time, statistics, history, calendar, streak, daily goal, hours studied, chart, journal", set("focus_stats")),
+        Feature("Focus stats", Topic.STUDY, "Your focus time in rings and charts, with a colour for each notebook, your best hours, a daily goal and a streak. Tap Stats beside Focus on Home, or on the focus timer.", "study time, statistics, history, calendar, streak, daily goal, hours studied, chart, graph, ring, best time of day, journal", set("focus_stats")),
         Feature("Focus and break lengths", Topic.STUDY, "How long sessions and breaks last.", "timer length, 50 minutes, session length", set("focus_length")),
 
         // ---- Library
@@ -208,6 +211,7 @@ object Features {
 
         // ---- Backup and app
         Feature("Google Drive backup", Topic.SAFE, "Backs up your notes to your own Drive, with PDF copies. Off until you connect it.", "sync, cloud, backup, back up, other device, second tablet, google account, restore", set("drive_sync")),
+        Feature("Save your settings", Topic.SAFE, "Keeps your settings, pens and toolbar in your own Drive, by device, or in a file. Use them on a new or second device.", "backup settings, restore settings, preferences, copy settings, same toolbar, favourite pens, palettes, new tablet, reinstall, phone, export settings, import settings", set("settings_sets")),
         Feature("Notes folder", Topic.SAFE, "Saves every notebook to a folder you pick, without an account. Deleted notebooks stay there for 30 days.", "backup, local backup, sd card, syncthing, nas, export all, restore, recover deleted notebook, recycle bin, trash, files, new tablet, dropbox, onedrive, nextcloud", set("notes_folder")),
         Feature("Keep notes when uninstalling", Topic.SAFE, "Tick Keep app data in Android's uninstall dialog, and your notes are back when you install Openink again on this tablet.", "uninstall, reinstall, remove app, delete app, lose notes, keep data"),
         Feature("Dark theme", Topic.SAFE, "The app's own look: light, dark or like the tablet.", "dark mode, light mode, theme, appearance, night theme", set("appearance_theme")),

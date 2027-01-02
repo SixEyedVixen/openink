@@ -115,8 +115,8 @@ fun PasteBubble(screenX: Float, screenY: Float, source: PasteSource, thumb: File
                         Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(elementPaper()).border(1.dp, c.outline, RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (bitmap != null) ElementPicture(bitmap, "", Modifier.padding(4.dp).size(36.dp))
-                        else SymIcon(Sym.ContentPaste, size = 20.dp, tint = c.textMuted)
+                        if (bitmap != null) CopyPicture(bitmap, null, Modifier.padding(4.dp).size(36.dp))
+                        else SymIcon(Sym.ContentPaste, size = 20.dp, tint = if (LocalDarkUi.current) c.textMuted else Color(0xFF6C6F7C))
                     }
                     Spacer(Modifier.width(10.dp))
                     Text(
@@ -138,6 +138,13 @@ private fun rememberThumb(file: File): Bitmap? {
     return bitmap
 }
 
+/** A copy's picture: as it is on white, and on a dark tile so that it can be seen, like the library's. */
+@Composable
+private fun CopyPicture(bitmap: Bitmap, name: String?, modifier: Modifier) {
+    if (LocalDarkUi.current) ElementPicture(bitmap, name.orEmpty(), modifier)
+    else Image(bitmap.asImageBitmap(), name, contentScale = ContentScale.Fit, modifier = modifier)
+}
+
 /** One copy in the clipboard card: its picture, name and age; ✕ removes it. */
 @Composable
 internal fun ClipTile(entry: ClipEntry, thumb: File, modifier: Modifier, onPaste: () -> Unit, onDelete: () -> Unit) {
@@ -146,7 +153,7 @@ internal fun ClipTile(entry: ClipEntry, thumb: File, modifier: Modifier, onPaste
     Column(modifier.clip(shape).border(1.dp, c.outline, shape).background(c.field).clickable(onClick = onPaste)) {
         Box(Modifier.fillMaxWidth().height(84.dp).background(elementPaper()), contentAlignment = Alignment.Center) {
             rememberThumb(thumb)?.let {
-                ElementPicture(it, entry.label, Modifier.padding(8.dp).fillMaxWidth().height(68.dp))
+                CopyPicture(it, entry.label, Modifier.padding(8.dp).fillMaxWidth().height(68.dp))
             }
             Box(
                 Modifier.align(Alignment.TopEnd).padding(5.dp).size(22.dp).clip(CircleShape)

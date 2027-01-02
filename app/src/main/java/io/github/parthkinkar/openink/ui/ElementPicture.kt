@@ -24,18 +24,18 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * A library element's picture, for a tile of [elementPaper]. What would be lost on it, such as light ink
+ * A library element's or a copy's picture, on a tile, or [on] another colour. What would be lost on it, such as light ink
  * on a white tile, gets a thin edge that follows its shape; plain dark writing on a dark tile is shown
  * light, as the page does at night.
  */
 @Composable
-internal fun ElementPicture(bitmap: Bitmap, name: String, modifier: Modifier) {
-    val paper = elementPaper().toArgb()
+internal fun ElementPicture(bitmap: Bitmap, name: String, modifier: Modifier, on: Color = elementPaper()) {
+    val paper = on.toArgb()
     val light = remember(bitmap, paper) { PictureLook.lit(bitmap, paper) }
     val picture = remember(bitmap, light) { (light ?: bitmap).asImageBitmap() }
     val lost = remember(bitmap, paper) { light == null && PictureLook.isLost(bitmap, paper) }
     val edge = ColorFilter.tint(Color(0xFF8E93A3))
-    Canvas(modifier.semantics { contentDescription = name }) {
+    Canvas(if (name.isEmpty()) modifier else modifier.semantics { contentDescription = name }) {
         if (picture.width <= 0 || picture.height <= 0) return@Canvas
         val scale = min(size.width / picture.width, size.height / picture.height)
         val shown = IntSize(max(1, (picture.width * scale).roundToInt()), max(1, (picture.height * scale).roundToInt()))
@@ -76,7 +76,7 @@ internal object PictureLook {
         return if (lighten(pixels)) Bitmap.createBitmap(pixels, from.width, from.height, Bitmap.Config.ARGB_8888) else null
     }
 
-    /** Turns dark ink light. False, and nothing is changed, if there's more than that: colours, or a picture that fills its box. */
+    /** Turns dark ink light; a few coloured spots stay as they are. False, and nothing is changed, if there's more than that: colours, or a picture that fills its box. */
     fun lighten(pixels: IntArray): Boolean {
         var drawn = 0
         var dark = 0
@@ -88,7 +88,7 @@ internal object PictureLook {
         if (drawn == 0 || drawn > pixels.size * 0.7f || dark < drawn * 0.95f) return false
         for (i in pixels.indices) {
             val p = pixels[i]
-            if (p ushr 24 == 0) continue
+            if (p ushr 24 == 0 || !isDarkInk(p)) continue
             fun turned(shift: Int) = (0xF0 - ((p shr shift) and 0xFF)).coerceIn(0, 255) shl shift
             pixels[i] = (p and 0xFF000000.toInt()) or turned(16) or turned(8) or turned(0)
         }

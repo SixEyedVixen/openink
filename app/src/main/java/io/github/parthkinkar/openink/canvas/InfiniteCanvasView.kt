@@ -97,7 +97,20 @@ class InfiniteCanvasView(context: Context) : InkSurfaceView(context) {
     fun isEmpty() = tiles.values.all { it.strokes.isEmpty() && it.elements.isEmpty() }
 
     /** Zooms out (or in) so all the ink fits on screen. */
-    override fun zoomToFitContent() = zoomToFit()
+    override fun zoomToFitContent() = glideTo { zoomToFit() }
+
+    /** Everything on the canvas, or 100% at that spot when everything is shown already. */
+    override fun onDoubleTap(x: Float, y: Float) {
+        val docX = toDocX(x)
+        val docY = toDocY(y)
+        // A few words aren't blown up to the whole screen.
+        val all = { zoomToFit(most = 2f) }
+        if (!isAt(all)) return glideTo(all)
+        glideTo {
+            scale = fitScale
+            centerOn(docX, docY)
+        }
+    }
 
     override fun currentPaperArgb(): Int = style.paperArgb
 
@@ -117,9 +130,9 @@ class InfiniteCanvasView(context: Context) : InkSurfaceView(context) {
             visibleLayerElements(ordered.flatMap { it.elements }), null, 0f)
     }
 
-    fun zoomToFit() {
+    private fun zoomToFit(most: Float = maxZoom) {
         val area = visibleContentBounds()?.let { RectF(it).apply { inset(-FIT_PADDING, -FIT_PADDING) } } ?: initialArea()
-        showRect(area)
+        showRect(area, most)
     }
 
     /** Puts something sent from [target] in view, under what's there. One undo step. */
@@ -402,6 +415,7 @@ class InfiniteCanvasView(context: Context) : InkSurfaceView(context) {
     private var minimapAlpha = 0f
     private var minimapHideAt = 0L
     private var minimapDragging = false
+    private var minimapFrom: Left? = null
     private var fade: ValueAnimator? = null
     private var minimapGeneration = 0
     private val minimapRenderer by lazy { Brushes.createOffscreenRenderer() }
@@ -525,6 +539,7 @@ class InfiniteCanvasView(context: Context) : InkSurfaceView(context) {
     override fun handleOverlayTouch(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             minimapDragging = minimapAlpha > 0.5f && minimap != null && minimapRect.contains(event.x, event.y)
+            if (minimapDragging) minimapFrom = placeNow()
         }
         if (!minimapDragging) return false
         when (event.actionMasked) {
@@ -536,6 +551,8 @@ class InfiniteCanvasView(context: Context) : InkSurfaceView(context) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 minimapDragging = false
                 onUserMovedViewport()
+                minimapFrom?.let { onJumped(it, false) }
+                minimapFrom = null
             }
         }
         return true

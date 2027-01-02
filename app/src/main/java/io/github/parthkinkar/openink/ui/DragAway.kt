@@ -35,11 +35,12 @@ internal fun LayoutCoordinates.onScreen(): Rect = Rect(positionOnScreen(), size.
 /**
  * Lets a button of a bar or menu be dragged away with a pen or a finger: hold it first or, with
  * [pull], just pull it that way (across a bar that scrolls the other way). A tap stays the button's
- * own. [onMove] gets the place on the screen; [onEnd] is told whether it was dropped somewhere.
- * [onHold]: held, and let go without having moved.
+ * own. [onMove] gets the place on the screen; [onEnd] is told whether it was dropped somewhere,
+ * not just cancelled. [onHold]: held, and let go without having moved (not cancelled).
  */
 @Composable
-internal fun Modifier.dragAway(key: Any?, pull: Orientation? = null, onStart: () -> Unit, onMove: (Offset) -> Unit, onHold: () -> Unit = {}, onEnd: (dropped: Boolean) -> Unit): Modifier {
+internal fun Modifier.dragAway(key: Any?, pull: Orientation? = null, canStart: () -> Boolean = { true }, onStart: () -> Unit = {}, onMove: (Offset) -> Unit, onHold: () -> Unit = {}, onEnd: (dropped: Boolean) -> Unit): Modifier {
+    val allowed by rememberUpdatedState(canStart)
     val start by rememberUpdatedState(onStart)
     val move by rememberUpdatedState(onMove)
     val end by rememberUpdatedState(onEnd)
@@ -49,14 +50,18 @@ internal fun Modifier.dragAway(key: Any?, pull: Orientation? = null, onStart: ()
     return onGloballyPositioned { here = it }.pointerInput(key, pull) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var ignored = !allowed()
+            if (ignored) down.consume()
             val slop = viewConfiguration.touchSlop
             var pulled = false
+            var at = down.position
             // Null = the finger stayed where it was for long enough.
-            val gaveUp = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            val gaveUp = if (ignored) true else withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                 while (true) {
                     val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
                     if (!change.pressed) break
-                    val way = change.position - down.position
+                    at = change.position
+                    val way = at - down.position
                     if (way.getDistance() <= slop) continue
                     pulled = when (pull) {
                         null -> false
@@ -68,20 +73,34 @@ internal fun Modifier.dragAway(key: Any?, pull: Orientation? = null, onStart: ()
                 }
                 true
             }
-            if (gaveUp != null && !pulled) return@awaitEachGesture
+            if (!ignored) {
+                if (gaveUp != null && !pulled) return@awaitEachGesture
+                // Another item may have started dragging while this one waited.
+                if (!allowed()) ignored = true
+            }
+            if (ignored) {
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                    change.consume()
+                    if (!change.pressed) break
+                }
+                return@awaitEachGesture
+            }
             fun place(at: Offset) = here?.takeIf { it.isAttached }?.let { it.positionOnScreen() + at }
             var moved = pulled
             var dropped = false
             var still = false
             start()
             touch.performHapticFeedback(HapticFeedbackType.LongPress)
-            place(down.position)?.let(move)
+            place(at)?.let(move)
             try {
                 // Taken before the button under it sees it: no tap, and nothing scrolls.
                 while (true) {
                     val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                    // Android took the touch away (a palm, another window): it comes as a release that's used up already.
+                    val cancelled = change.isConsumed
                     change.consume()
-                    if (!change.pressed) { dropped = moved; still = !moved; break }
+                    if (!change.pressed) { dropped = moved && !cancelled; still = !moved && !cancelled; break }
                     // A finger that holds still trembles a little: that's no drag yet.
                     if ((change.position - down.position).getDistance() > slop * 1.5f) moved = true
                     if (moved) place(change.position)?.let(move)

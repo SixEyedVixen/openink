@@ -206,10 +206,11 @@ internal fun CustomBar(
     }
     @Composable
     fun Modifier.draggedFrom(place: BarPlace, item: BarItem) = if (folded) this else dragAway(
-        item.id, onStart = { opened = null; hide = Rect.Zero; dragging = Dragging(item, place, Offset.Unspecified, null) },
-        onMove = { at -> dragging = Dragging(item, place, at, dropAt(at, item, place)) },
+        item.id, canStart = { dragging == null },
+        onStart = { opened = null; hide = Rect.Zero; dragging = Dragging(item, place, Offset.Unspecified, null) },
+        onMove = { at -> if (dragging == null || dragging?.item?.id == item.id) dragging = Dragging(item, place, at, dropAt(at, item, place)) },
         onHold = item.onHold,
-        onEnd = { dropped -> val d = dragging; dragging = null; if (dropped && d != null) drop(d) },
+        onEnd = { dropped -> val d = dragging?.takeIf { it.item.id == item.id }; if (d != null) dragging = null; if (dropped && d != null) drop(d) },
     ).alpha(if (dragging?.item?.id == item.id) 0.35f else 1f)
 
     val c = Oi.colors

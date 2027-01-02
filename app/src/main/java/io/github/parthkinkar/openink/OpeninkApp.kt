@@ -80,6 +80,8 @@ class OpeninkApp : Application() {
         private set
 
     /** Where each notebook was left (position, zoom, zoom lock); this tablet only. */
+    lateinit var placeTrails: io.github.parthkinkar.openink.storage.PlaceTrails
+        private set
     lateinit var viewStates: io.github.parthkinkar.openink.storage.ViewStates
         private set
 
@@ -110,6 +112,10 @@ class OpeninkApp : Application() {
     lateinit var updates: UpdateManager
         private set
 
+    /** Saved settings of the user's devices, in their Drive (off until switched on) or a file. */
+    lateinit var settingsSets: io.github.parthkinkar.openink.settings.SettingsSets
+        private set
+
     override fun onCreate() {
         super.onCreate()
         // Private app storage: other apps can't read it. Removed if the app is uninstalled,
@@ -138,6 +144,7 @@ class OpeninkApp : Application() {
         cloud = io.github.parthkinkar.openink.ai.cloud.CloudAi(this, settings)
         library.onChanged = { sync.requestSync(SyncManager.EDIT_DELAY_MS) }
         viewStates = io.github.parthkinkar.openink.storage.ViewStates(File(filesDir, "view_states.json"))
+        placeTrails = io.github.parthkinkar.openink.storage.PlaceTrails(File(filesDir, "place_trails.json"))
         splitStates = io.github.parthkinkar.openink.storage.SplitStates(File(filesDir, "split_states.json"))
         tabs = io.github.parthkinkar.openink.storage.OpenTabs(File(filesDir, "open_tabs.json"))
         clipboard = io.github.parthkinkar.openink.storage.ClipboardHistory(File(filesDir, "clipboard"))
@@ -153,6 +160,8 @@ class OpeninkApp : Application() {
         io.github.parthkinkar.openink.tasks.TaskReminders.schedule(this, tasks.state.value)
         focus = io.github.parthkinkar.openink.focus.FocusManager(this, appScope)
         focus.onHistoryChanged = { sync.requestSync(SyncManager.EDIT_DELAY_MS) }
+        settingsSets = io.github.parthkinkar.openink.settings.SettingsSets(this, appScope)
+        settingsSets.start()
         recordings = io.github.parthkinkar.openink.audio.RecordingManager(this, appScope)
         recordings.recover()
         notesFolder = io.github.parthkinkar.openink.folder.NotesFolderManager(this, appScope)
@@ -164,7 +173,8 @@ class OpeninkApp : Application() {
             recordings.notebooksDeleted(ids)
             ids.forEach(originals::disconnect)
             tabs.update { it.closed(ids) }
-            appScope.launch(io.github.parthkinkar.openink.storage.DiskDispatcher) { viewStates.remove(ids); splitStates.remove(ids); splitStates.save(); tabs.save() }
+            io.github.parthkinkar.openink.ui.Places.forget(ids)
+            appScope.launch(io.github.parthkinkar.openink.storage.DiskDispatcher) { viewStates.remove(ids); placeTrails.remove(ids); splitStates.remove(ids); splitStates.save(); tabs.save() }
         }
     }
 }

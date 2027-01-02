@@ -10,8 +10,10 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -55,6 +57,8 @@ enum class TapAction(val label: String) {
     LAST_TOOL("Last tool"),
     ERASER("Eraser on/off"),
     NIGHT("Night mode on/off"),
+    BACK("Back to the last place"),
+    FORWARD("Forward again"),
     NONE("Nothing"),
 }
 
@@ -88,6 +92,8 @@ data class AppSettings(
     /** Every tool, in the user's order. Tools added in a later app version are appended. */
     val toolOrder: List<ToolId> = ToolId.entries,
     val hiddenTools: Set<ToolId> = emptySet(),
+    /** Reset was pressed: the editor still has to put Undo and Redo, which aren't in Settings, back in their places. */
+    val toolbarReset: Boolean = false,
     /** Recently opened notebooks, newest first (for the note picker). */
     val recentNotebooks: List<String> = emptyList(),
     /** Starred in the template library, in the order they were starred. */
@@ -118,6 +124,8 @@ data class AppSettings(
     val ignoredLinks: Set<String> = emptySet(),
     /** Tapping the page with two or three fingers does [twoFingerTap] / [threeFingerTap]. */
     val fingerTaps: Boolean = true,
+    /** Two quick taps with a finger switch between the whole page and its full width (while fingers scroll). */
+    val doubleTapZoom: Boolean = true,
     val twoFingerTap: TapAction = TapAction.UNDO,
     val threeFingerTap: TapAction = TapAction.REDO,
     /** The tablet doesn't dim or lock while a notebook is open. */
@@ -219,6 +227,7 @@ class SettingsRepository(context: Context, private val scope: CoroutineScope) {
     private val keyToolbar = stringPreferencesKey("toolbar_position")
     private val keyOrder = stringPreferencesKey("tool_order")
     private val keyHidden = stringPreferencesKey("hidden_tools")
+    private val keyToolbarReset = booleanPreferencesKey("toolbar_reset")
     private val keyRecent = stringPreferencesKey("recent_notebooks")
     private val keyTools = stringPreferencesKey("tool_choices")
     private val keyPenLinks = booleanPreferencesKey("pen_opens_links")
@@ -232,6 +241,7 @@ class SettingsRepository(context: Context, private val scope: CoroutineScope) {
     private val keyHoldStraight = booleanPreferencesKey("hold_to_straighten")
     private val keyPenSmoothing = androidx.datastore.preferences.core.intPreferencesKey("pen_smoothing")
     private val keyIgnoredLinks = stringPreferencesKey("ignored_links")
+    private val keyDoubleTapZoom = booleanPreferencesKey("double_tap_zoom")
     private val keyFingerTaps = booleanPreferencesKey("finger_taps")
     private val keyTwoFingerTap = stringPreferencesKey("two_finger_tap")
     private val keyThreeFingerTap = stringPreferencesKey("three_finger_tap")
@@ -301,6 +311,7 @@ class SettingsRepository(context: Context, private val scope: CoroutineScope) {
             theme = ThemeMode.entries.firstOrNull { it.name == this[keyTheme] } ?: ThemeMode.SYSTEM,
             toolbarPosition = ToolbarPosition.entries.firstOrNull { it.name == this[keyToolbar] } ?: ToolbarPosition.TOP,
             toolOrder = order,
+            toolbarReset = this[keyToolbarReset] ?: false,
             hiddenTools = this[keyHidden].orEmpty().split(',')
                 .mapNotNull { name -> ToolId.entries.firstOrNull { it.name == name } }.toSet(),
             recentNotebooks = this[keyRecent].orEmpty().split(',').filter { it.isNotEmpty() },
@@ -318,6 +329,7 @@ class SettingsRepository(context: Context, private val scope: CoroutineScope) {
             penSmoothing = (this[keyPenSmoothing] ?: 0).coerceIn(0, 10),
             ignoredLinks = this[keyIgnoredLinks].orEmpty().split('\n').filter { it.isNotEmpty() }.toSet(),
             fingerTaps = this[keyFingerTaps] ?: true,
+            doubleTapZoom = this[keyDoubleTapZoom] ?: true,
             twoFingerTap = TapAction.entries.firstOrNull { it.name == this[keyTwoFingerTap] } ?: TapAction.UNDO,
             threeFingerTap = TapAction.entries.firstOrNull { it.name == this[keyThreeFingerTap] } ?: TapAction.REDO,
             keepScreenOn = this[keyKeepScreenOn] ?: false,
@@ -369,24 +381,60 @@ class SettingsRepository(context: Context, private val scope: CoroutineScope) {
      * The editor's last pen colour, size, tool, eraser and lasso choices, as a small JSON text
      * (the editor turns it into its own types). Kept in memory and saved on every change.
      */
-    var toolChoices: String = initialPrefs[keyTools].orEmpty()
-        private set
+    val toolChoices: String get() = _toolJson.value
+    private val _toolJson = MutableStateFlow(initialPrefs[keyTools].orEmpty())
+    val toolJson: StateFlow<String> = _toolJson.asStateFlow()
+
+    /** Goes up when a saved set replaced the tool choices: an open editor then starts again with them. */
+    private val _toolsReplaced = MutableStateFlow(0)
+    val toolsReplaced: StateFlow<Int> = _toolsReplaced.asStateFlow()
 
     fun saveToolChoices(json: String) {
         if (json == toolChoices) return
-        toolChoices = json
+        _toolJson.value = json
         save { it[keyTools] = json }
+    }
+
+    /** Everything saved, by key name (for [SettingsSet]). */
+    suspend fun raw(): Map<String, Any?> = store.data.first().asMap().mapKeys { it.key.name }
+
+    /** Replaces the settings with a saved set's. What it doesn't know, and what stays on each device, isn't touched. */
+    suspend fun useSet(set: SettingsSet) {
+        val tools = set.toolsOver(toolChoices)
+        if (tools != null) {
+            _toolJson.value = tools
+            _toolsReplaced.value++
+        }
+        for (kind in NotebookKind.entries) {
+            val key = styleKey(kind).name
+            if (key in set.settings) newStyles[kind] = readStyle(kind, set.settings[key] as? String)
+        }
+        store.edit {
+            for ((name, value) in set.settings) when (SettingsSet.SAVED[name]) {
+                SettingsSet.Kind.TEXT -> it.put(stringPreferencesKey(name), value as? String)
+                SettingsSet.Kind.SWITCH -> it.put(booleanPreferencesKey(name), value as? Boolean)
+                SettingsSet.Kind.NUMBER -> it.put(androidx.datastore.preferences.core.intPreferencesKey(name), value as? Int)
+                null -> Unit
+            }
+            if (tools != null) it[keyTools] = tools
+        }
+    }
+
+    private fun <T> androidx.datastore.preferences.core.MutablePreferences.put(key: Preferences.Key<T>, value: T?) {
+        if (value == null) remove(key) else this[key] = value
     }
 
     private fun styleKey(kind: NotebookKind) = if (kind == NotebookKind.PAGES) keyNewPagesStyle else keyNewCanvasStyle
 
     /** Last layout of each notebook kind, as chosen in the New notebook dialog. */
     private val newStyles: MutableMap<NotebookKind, PageStyle> = NotebookKind.entries.associateWith { kind ->
-        initialPrefs[styleKey(kind)]
-            ?.let { runCatching { PageStyleJson.read(JSONObject(it)) }.getOrNull() }
+        readStyle(kind, initialPrefs[styleKey(kind)])
+    }.toMutableMap()
+
+    private fun readStyle(kind: NotebookKind, json: String?): PageStyle =
+        json?.let { runCatching { PageStyleJson.read(JSONObject(it)) }.getOrNull() }
             // First notebook ever: ruled pages, a blank canvas (the dialog's old defaults).
             ?: PageStyle(template = if (kind == NotebookKind.PAGES) PageTemplate.RULED else PageTemplate.BLANK)
-    }.toMutableMap()
 
     /** The layout the New notebook dialog starts with for [kind]: the one used last time. */
     fun newNotebookStyle(kind: NotebookKind): PageStyle = newStyles.getValue(kind)
@@ -445,6 +493,8 @@ class SettingsRepository(context: Context, private val scope: CoroutineScope) {
     fun ignoreLink(key: String) = save { it[keyIgnoredLinks] = (it[keyIgnoredLinks].orEmpty().split('\n').filter(String::isNotEmpty) + key).distinct().joinToString("\n") }
 
     fun clearIgnoredLinks() = save { it.remove(keyIgnoredLinks) }
+
+    fun setDoubleTapZoom(on: Boolean) = save { it[keyDoubleTapZoom] = on }
 
     fun setFingerTaps(on: Boolean) = save { it[keyFingerTaps] = on }
 
@@ -554,7 +604,10 @@ class SettingsRepository(context: Context, private val scope: CoroutineScope) {
         it.remove(keyOrder)
         it.remove(keyHidden)
         it.remove(keyToolbar)
+        it[keyToolbarReset] = true
     }
+
+    fun toolbarResetDone() = save { it.remove(keyToolbarReset) }
 
     private fun save(change: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         scope.launch { store.edit(change) }

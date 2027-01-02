@@ -188,6 +188,8 @@ private fun HoverTapsSettings(settings: AppSettings, repo: SettingsRepository, l
         }
     }
     Section("Finger taps") {
+        SwitchRow("notebooks_double_tap", lit, "Double tap to zoom", "Two quick taps show the whole page, two more fit it to the screen's width. Works while fingers scroll (Stylus only or view only).", settings.doubleTapZoom, repo::setDoubleTapZoom)
+        SettingsInsetRule()
         SwitchRow("notebooks_finger_taps", lit, "Tap with two or three fingers", "A quick tap on the page, without moving the fingers.", settings.fingerTaps, repo::setFingerTaps)
         if (settings.fingerTaps) {
             SettingsInsetRule()
@@ -316,6 +318,8 @@ private fun TapActionRow(title: String, current: TapAction, onPick: (TapAction) 
                         TapAction.LAST_TOOL -> Sym.SwapHoriz
                         TapAction.ERASER -> Sym.InkEraser
                         TapAction.NIGHT -> Sym.DarkMode
+                        TapAction.BACK -> Sym.ArrowBack
+                        TapAction.FORWARD -> Sym.ArrowForward
                         TapAction.NONE -> Sym.Block
                     }
                     OiMenuItem(a.label, sym, onClick = { onPick(a); open = false }, selected = a == current)

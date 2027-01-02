@@ -298,12 +298,14 @@ class MainActivity : ComponentActivity() {
                             onMove = { id, to -> changeTabs { it.moved(id, to) } },
                         ) {
                         // key: switching notebooks (note picker) builds a fresh editor for the new one.
-                        key(notebookId) {
+                        // The same when a saved set of settings brought other pens and tools.
+                        val toolsReplaced by app.settings.toolsReplaced.collectAsState()
+                        key(notebookId, toolsReplaced) {
                             SplitEditor(
                                 notebookId = notebookId,
                                 settings = settings,
                                 ready = ready,
-                                onClose = { io.github.parthkinkar.openink.ui.NoteJump.clear(); openNotebookId = null },
+                                onClose = { io.github.parthkinkar.openink.ui.Places.closed(); openNotebookId = null },
                                 onOpenSettings = { settingsPage = SettingsPage.MAIN; fullSettings = false; showSettings = true },
                                 onOpenNotebook = { openNotebookId = it },
                                 onOpenAiModels = {

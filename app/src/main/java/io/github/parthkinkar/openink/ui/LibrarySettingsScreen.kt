@@ -600,6 +600,8 @@ private fun CategoryBody(
                 Box(Modifier.flashScrollTarget(highlightedId?.startsWith("drive_") == true)) {
                     DriveSyncCard()
                 }
+                SettingsSectionLabel("Settings of your devices")
+                Box(Modifier.flashScrollTarget(highlightedId == "settings_sets")) { SettingsSetsCard(highlightedId == "settings_sets") }
             }
         }
         SettingsCategory.TODO -> {
@@ -911,7 +913,8 @@ internal fun settingsSearchIndex(): List<SettingsSearchEntry> = listOf(
     SettingsSearchEntry("notebooks_tap_links", "Open your links with one tap", "Pen and eraser", SettingsCategory.PEN_ERASER, "hyperlink url tap hold badge jump web page"),
     SettingsSearchEntry("notebooks_link_borders", "Blue border along linked ink", "Pen and eraser", SettingsCategory.PEN_ERASER, "hyperlink outline highlight glow box look"),
     SettingsSearchEntry("notebooks_pdf_links", "Open PDF links with the pen", "Pen and eraser", SettingsCategory.PEN_ERASER, "hyperlink table of contents url tap web"),
-    SettingsSearchEntry("notebooks_finger_taps", "Tap with two or three fingers", "Hover and taps › Finger taps", SettingsCategory.HOVER_TAPS, "gesture undo redo two-finger three-finger last tool eraser night"),
+    SettingsSearchEntry("notebooks_double_tap", "Double tap to zoom", "Hover and taps › Finger taps", SettingsCategory.HOVER_TAPS, "gesture fit page content width whole page"),
+    SettingsSearchEntry("notebooks_finger_taps", "Tap with two or three fingers", "Hover and taps › Finger taps", SettingsCategory.HOVER_TAPS, "gesture undo redo back forward two-finger three-finger last tool eraser night"),
     SettingsSearchEntry("fonts_google", "Browse Google Fonts", "Fonts", SettingsCategory.FONTS, "font typeface download handwriting serif lettering preview"),
     SettingsSearchEntry("fonts_file", "Add a font file", "Fonts", SettingsCategory.FONTS, "font typeface ttf otf import install custom own"),
     SettingsSearchEntry("hw_toggle", "Handwriting recognition and search", "Handwriting & search", SettingsCategory.HANDWRITING, "ml kit search convert"),
@@ -920,6 +923,7 @@ internal fun settingsSearchIndex(): List<SettingsSearchEntry> = listOf(
     SettingsSearchEntry("ai_mobile_data", "Download over mobile data too", "AI › On this tablet", SettingsCategory.AI, "hotspot wifi metered"),
     SettingsSearchEntry("ai_summary_model", "Summaries model", "AI › Summaries", SettingsCategory.AI, "gemma qwen speed test download import"),
     SettingsSearchEntry("ai_cloud", "Claude and Gemini API keys", "AI › Cloud AI", SettingsCategory.AI, "anthropic google key picture"),
+    SettingsSearchEntry("settings_sets", "Save this device's settings", "Google Drive", SettingsCategory.DRIVE, "backup restore settings pens toolbar palettes copy other device tablet phone new reinstall file export import preferences"),
     SettingsSearchEntry("drive_sync", "Google Drive backup", "Google Drive", SettingsCategory.DRIVE, "connect sync pdf copies quality template dpi audio recordings"),
     SettingsSearchEntry("todo_sync", "Sync tasks with Todoist", "To-do", SettingsCategory.TODO, "token project none disconnect"),
     SettingsSearchEntry("focus_stats", "Focus stats", "Focus", SettingsCategory.FOCUS, "study time calendar streak daily goal history chart"),

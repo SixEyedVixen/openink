@@ -49,4 +49,9 @@ class PictureLookTest {
     @Test fun photosAndEmptyPicturesNeedNothing() {
         assertFalse(lost(box(black, black, 20), darkPanel)); assertFalse(lost(IntArray(400), darkPanel)); assertFalse(PictureLook.isLost(IntArray(0), 0, darkPanel))
     }
+
+    @Test fun aColouredSpotInDarkWritingStays() {
+        val p = box(black, 0, 18).also { it[210] = blue; it[211] = white }
+        assertTrue(PictureLook.lighten(p)); assertEquals(blue, p[210]); assertEquals(white, p[211]); assertEquals(0xFFF0F0F0.toInt(), p[21])
+    }
 }

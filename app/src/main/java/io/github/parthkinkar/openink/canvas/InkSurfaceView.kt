@@ -9,6 +9,7 @@ import io.github.parthkinkar.openink.audio.InkMark
 import android.os.SystemClock
 import android.animation.ValueAnimator
 import androidx.core.animation.doOnEnd
+import io.github.parthkinkar.openink.storage.Trail
 import io.github.parthkinkar.openink.storage.ViewStates
 import android.annotation.SuppressLint
 import android.content.Context
@@ -538,6 +539,39 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         if (!fingerTaps.possible) onUserScroll() // a wobble in a tap isn't scrolling
     }
 
+    // ---- Jumps (Back and Forward) --------------------------------------------------------------
+
+    /** A place on the point of being left, and when. */
+    class Left(val pageId: String?, val page: Int?, val view: ViewStates.ViewState, val at: Long)
+
+    /** The view jumped from one place to another (not by scrolling); [always]: also worth a way back when it's close. */
+    var onJumped: (from: Left, always: Boolean) -> Unit = { _, _ -> }
+
+    /** The page in the middle of the screen; null on a canvas. */
+    open fun currentPageId(): String? = null
+
+    /** Where the view is now; null before the first layout. */
+    fun placeNow(): Left? = currentView(false)?.let { v ->
+        val id = currentPageId()
+        Left(id, id?.let { regionNumber(it) }?.minus(1), v, SystemClock.uptimeMillis())
+    }
+
+    /** Does [move], which shows another place, and leaves a way back. */
+    fun jumping(always: Boolean = false, move: () -> Unit) {
+        val from = placeNow()
+        move()
+        if (from != null) onJumped(from, always)
+    }
+
+    /** Whether a place is about where the view is: fewer than [Trail.FAR] pages away, or on a canvas partly in view. */
+    fun isNear(pageId: String?, view: ViewStates.ViewState?): Boolean {
+        val here = currentPageId()
+        if (here != null) return abs((regionNumber(here) ?: return false) - (pageId?.let { regionNumber(it) } ?: return false)) < Trail.FAR
+        if (view == null) return false
+        val seen = minOf(scale, view.zoom * fitScale)
+        return abs(toDocX(padLeft) - view.x) * seen < width * 0.75f && abs(toDocY(padTop) - view.y) * seen < height * 0.75f
+    }
+
     /** When locked, pinching doesn't change the zoom (two fingers still scroll). */
     var zoomLocked = false
 
@@ -549,6 +583,94 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
 
     /** Pages: the current page's width fills the screen width. Canvas: all ink and objects fit. */
     open fun zoomToFitContent() {}
+
+    // ---- Double tap to zoom --------------------------------------------------------------------
+
+    /** Two quick taps with a finger on plain paper, while fingers scroll, call [onDoubleTap]. */
+    var doubleTapZoom = false
+    private val doubleTap by lazy { PageDoubleTap(ViewConfiguration.get(context).scaledTouchSlop.toFloat(), DOUBLE_TAP_NEAR_DP * density) }
+
+    /** Switches between the whole page (canvas: everything) and a closer view at this point of the screen. */
+    protected open fun onDoubleTap(x: Float, y: Float) {}
+
+    private fun watchDoubleTap(event: MotionEvent) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val stylus = isStylus(event.getToolType(0))
+                val scrolls = viewOnly || (!stylus && stylusOnly)
+                val hand = !stylus && (event.eventTime - lastStylusTime < PEN_NEARBY_MS || event.touchMajor > PALM_DP * density)
+                doubleTap.down(event.x, event.y, event.eventTime, doubleTapZoom && scrolls && !hand, stopsScroll = !scroller.isFinished)
+            }
+            MotionEvent.ACTION_MOVE -> doubleTap.move(event.x, event.y)
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> doubleTap.cancel()
+        }
+    }
+
+    /** A tap ended that met nothing on the page. */
+    private fun plainTap(event: MotionEvent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (event.flags and MotionEvent.FLAG_CANCELED) != 0) { doubleTap.cancel(); return }
+        if (!doubleTap.up(event.x, event.y, event.eventTime)) return
+        val x = event.x
+        val y = event.y
+        // After this touch has ended, or its end would scroll on.
+        post {
+            stopFling()
+            if (zoomLocked) notifyUserScroll() // the chip with its lock shows why nothing happens
+            else onDoubleTap(x, y)
+        }
+    }
+
+    private var glide: ValueAnimator? = null
+    private var gliding = false
+
+    /** Moves the view to where [change] puts it, smoothly unless Android's animations are off. */
+    protected fun glideTo(change: () -> Unit) {
+        stopFling()
+        inProgressLayer.requestHandoff()
+        val from = floatArrayOf(scale, offsetX, offsetY)
+        change()
+        val to = floatArrayOf(scale, offsetX, offsetY)
+        if (width == 0 || !ValueAnimator.areAnimatorsEnabled()) return
+        // On the way the view isn't held to the page's edges: both ends are fine, and it would jump.
+        fun show(v: FloatArray) {
+            scale = v[0]; offsetX = v[1]; offsetY = v[2]
+            gliding = v !== to
+            clampViewport()
+            gliding = false
+        }
+        show(from)
+        glide = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = GLIDE_MS
+            addUpdateListener { a -> (a.animatedValue as Float).let { t -> show(if (t >= 1f) to else FitZoom.between(from, to, t)) } }
+            start()
+        }
+    }
+
+    /** Whether the view is (about) where [change] would put it. */
+    protected fun isAt(change: () -> Unit): Boolean {
+        val now = floatArrayOf(scale, offsetX, offsetY)
+        change()
+        val close = abs(scale / now[0] - 1f) < 0.02f && hypot(offsetX - now[1], offsetY - now[2]) < NEAR_ENOUGH_DP * density
+        scale = now[0]; offsetX = now[1]; offsetY = now[2]
+        clampViewport()
+        return close
+    }
+
+    /** The zoom at which a page was fitted to the width: scrolling keeps it there sideways, also beside wider pages. */
+    private var columnScale = 0f
+    private var panDx = 0f
+    private var panDy = 0f
+
+    protected fun holdColumn() { columnScale = scale }
+
+    /** Whether a finger's move ([dx], [dy]) only scrolls up and down; a clear sideways drag lets go of the column. */
+    private fun columnHolds(dx: Float, dy: Float): Boolean {
+        if (columnScale != scale) return false
+        panDx += dx
+        panDy += dy
+        if (abs(panDx) > COLUMN_FREE_DP * density && abs(panDx) > abs(panDy)) { columnScale = 0f; return false }
+        return true
+    }
 
     // ---- Pull past the end ---------------------------------------------------------------------
     // Scrolling on after the end of the document builds up a "pull" (screen px) instead of moving.
@@ -624,6 +746,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         if (width == 0) return
         val cx = (width + padLeft - padRight) / 2f
         val cy = (height + padTop - padBottom) / 2f
+        stopFling()
         val docX = toDocX(cx)
         val docY = toDocY(cy)
         scale = (fitScale * percent / 100f).coerceIn(fitScale * minZoom, fitScale * maxZoom)
@@ -772,6 +895,17 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     }
 
     /** Keeps the view inside [scrollBounds], centring content that is smaller than the free area. */
+    /**
+     * Screen space (pixels) a tool's own bar covers beside the toolbar. Pages are laid out under it, so
+     * they don't jump when it comes and goes; only the views that fit something to the screen keep clear of it.
+     */
+    private val toolBar = RectF()
+    fun setToolBarInsets(left: Float, top: Float, right: Float, bottom: Float) = toolBar.set(left, top, right, bottom)
+
+    /** The zoom of the last view fitted to the screen; while it stays, [toolBar] counts as covered. */
+    private var fittedScale = 0f
+    private val noBar = RectF()
+
     /** Moves the page sideways past its edge, so a place under an open side panel can be seen ([showMark]). */
     private var sideShift = 0f
 
@@ -779,19 +913,24 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         scrollBounds(bounds)
         val contentW = bounds.width() * scale
         val contentH = bounds.height() * scale
+        val bar = if (scale == fittedScale) toolBar else noBar
+        val padLeft = padLeft + bar.left
+        val padRight = padRight + bar.right
+        val padTop = padTop + bar.top
+        val padBottom = padBottom + bar.bottom
         val availableW = width - padLeft - padRight
-        val freeW = width - chrome.left - chrome.right
-        offsetX = if (contentW <= availableW) {
+        val freeW = width - chrome.left - chrome.right - bar.left - bar.right
+        offsetX = if (gliding) offsetX else if (contentW <= availableW) {
             padLeft + (availableW - contentW) / 2 - bounds.left * scale + sideShift
         } else if (contentW <= freeW + 1f) {
             // Content as wide as the screen (e.g. after "Zoom to fit content"): fixed sideways,
             // so it only moves up and down.
-            chrome.left + (freeW - contentW) / 2 - bounds.left * scale + sideShift
+            chrome.left + bar.left + (freeW - contentW) / 2 - bounds.left * scale + sideShift
         } else {
             offsetX.coerceIn(width - padRight - bounds.right * scale + minOf(sideShift, 0f), padLeft - bounds.left * scale + maxOf(sideShift, 0f))
         }
         val availableH = height - padTop - padBottom
-        offsetY = if (contentH <= availableH) {
+        offsetY = if (gliding) offsetY else if (contentH <= availableH) {
             padTop - bounds.top * scale
         } else {
             offsetY.coerceIn(height - padBottom - bounds.bottom * scale, padTop - bounds.top * scale)
@@ -806,29 +945,34 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     }
 
     /** Zooms and scrolls so [rect] (document coordinates) fills the free area. */
-    protected fun showRect(rect: RectF) {
+    protected fun showRect(rect: RectF, most: Float = maxZoom) {
         if (width == 0 || rect.isEmpty) return
-        val availableW = width - chrome.left - chrome.right - 2 * PAGE_SIDE_MARGIN_DP * density
-        val availableH = height - padTop - padBottom
+        val left = chrome.left + toolBar.left
+        val top = padTop + toolBar.top
+        val freeW = width - left - chrome.right - toolBar.right
+        val availableW = freeW - 2 * PAGE_SIDE_MARGIN_DP * density
+        val availableH = height - top - padBottom - toolBar.bottom
         scale = minOf(availableW / rect.width(), availableH / rect.height())
-            .coerceIn(fitScale * minZoom, fitScale * maxZoom)
-        offsetX = chrome.left + (width - chrome.left - chrome.right) / 2f - rect.centerX() * scale
-        offsetY = padTop + availableH / 2f - rect.centerY() * scale
+            .coerceIn(fitScale * minZoom, fitScale * most)
+        fittedScale = scale
+        offsetX = left + freeW / 2f - rect.centerX() * scale
+        offsetY = top + availableH / 2f - rect.centerY() * scale
         clampViewport()
         notifyUserScroll()
     }
 
     /**
      * Zooms so the document x-range [left]..[right] exactly fills the free width (no side margins),
-     * keeping the document point in the middle of the screen at the same height.
+     * keeping the document point at the height [atY] of the screen (its middle by default) where it is.
      */
-    protected fun fitWidth(left: Float, right: Float) {
+    protected fun fitWidth(left: Float, right: Float, atY: Float? = null) {
         if (width == 0 || right <= left) return
-        val cy = (height + padTop - padBottom) / 2f
+        val cy = atY ?: ((height + padTop - padBottom) / 2f)
         val docY = toDocY(cy)
-        val freeW = width - chrome.left - chrome.right
+        val freeW = width - chrome.left - chrome.right - toolBar.left - toolBar.right
         scale = (freeW / (right - left)).coerceIn(fitScale * minZoom, fitScale * maxZoom)
-        offsetX = chrome.left + (freeW - (right - left) * scale) / 2f - left * scale
+        fittedScale = scale
+        offsetX = chrome.left + toolBar.left + (freeW - (right - left) * scale) / 2f - left * scale
         offsetY = cy - docY * scale
         clampViewport()
         notifyUserScroll()
@@ -865,7 +1009,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     /** How far the document is drawn shifted up (the pull-to-add page slides the pages up). */
     protected open val contentSlide: Float get() = 0f
 
-    private val contentLayer = object : View(context) {
+    private val contentLayer: View = object : View(context) {
         override fun onDraw(canvas: Canvas) {
             val slide = contentSlide
             val saved = canvas.save()
@@ -882,8 +1026,10 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                 usedLayeredRegions.clear()
                 usedLayeredBands.clear()
             }
+            usedSortedInks.clear()
             inkCache.begin(scale, offsetX, offsetY)
             drawContent(canvas)
+            sortedInks.keys.retainAll(usedSortedInks)
             if (layered) {
                 // Projection lists also reference strokes (and tinted looks). Retain only visible
                 // regions, respecting the existing offscreen, full-notebook memory policy.
@@ -922,7 +1068,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
 
     // ---- Low-latency ink ---------------------------------------------------------------------
 
-    private val inProgressLayer = InProgressStrokesView(context)
+    private var inProgressLayer = InProgressStrokesView(context)
     private val predictor = MotionEventPredictor.newInstance(this)
     /** Every movement of a live stroke goes through this one. */
     private val pacer = InkPacer(this, inProgressLayer) { predictor.predict() }
@@ -1009,6 +1155,32 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         clearLayeredProjections()
         super.onDetachedFromWindow()
         pacer.release()
+        leftWindow = true
+    }
+
+    private var leftWindow = false
+
+    override fun onAttachedToWindow() {
+        // Not for the children: they are attached after this.
+        if (leftWindow && InkPacer.LAYER_FOR_ONE_WINDOW) renewInProgressLayer()
+        leftWindow = false
+        super.onAttachedToWindow()
+    }
+
+    /**
+     * A new live ink layer for a notebook that comes back on screen (a kept tab). Until Android 12 the
+     * ink library (1.0.0) remembers the thread it first drew on, but takes a new thread each time it's put on
+     * screen. It then stops the app at the next stroke, or when the notebook is left again (#83).
+     */
+    private fun renewInProgressLayer() {
+        val old = inProgressLayer
+        val index = indexOfChild(old)
+        removeViewAt(index)
+        inProgressLayer = InProgressStrokesView(context)
+        addView(inProgressLayer, index, LayoutParams(old.layoutParams.width, old.layoutParams.height))
+        inProgressLayer.addFinishedStrokesListener(this)
+        inProgressLayer.eagerInit()
+        pacer.layer = inProgressLayer
     }
 
     /**
@@ -1173,7 +1345,11 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     private var velocityTracker: VelocityTracker? = null
     private val scroller = OverScroller(context)
 
-    protected fun stopFling() = scroller.forceFinished(true)
+    protected fun stopFling() {
+        scroller.forceFinished(true)
+        glide?.cancel()
+        glide = null
+    }
 
     /** Opening/closing the rail must not shift the chrome under an active canvas gesture. */
     fun canChangeRailLayout(): Boolean {
@@ -1210,6 +1386,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             tapeTap = null
             lastTouchAt = SystemClock.uptimeMillis()
             followAnim?.cancel()
+            glide?.cancel()
             val stylus = isStylus(event.getToolType(0))
             if (stylus || event.touchMajor <= PALM_DP * density) onTouched(stylus)
             if (stylus) {
@@ -1224,6 +1401,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             if (printedArea != null) { printedArea = null; redraw(); onSelectionChanged() }
         }
         if (crop != null) { handleCropTouch(event); return true }
+        watchDoubleTap(event)
         if (watchFingerTaps(event)) return true
         if (markerDrag != null && moveStickyMarker(event)) return true
         // Sticky paper owns a gesture before underlying links, rulers or tape. Its own controls
@@ -1271,6 +1449,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                 stickyInkMoved = StickyFold.isDrag(stickyInkMoved, event.getX(i) - fingerDownX, event.getY(i) - fingerDownY, slop)
             }
         }
+        // The tape tool: a finger that only scrolls, beside every tape.
+        if (tapeInput && event.actionMasked == MotionEvent.ACTION_UP && mode == Mode.PAN && tapeTarget == null) plainTap(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 scroller.forceFinished(true)
@@ -2155,10 +2335,10 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     var onTableTypingDone: () -> Unit = {}
 
     /** A finger tap with the table tool: like the pen's tap, but fingers never draw a new table. */
-    private fun tableFingerTap(x: Float, y: Float) {
+    private fun tableFingerTap(x: Float, y: Float): Boolean {
         val cell = if (selectedTable() != null && tableOnTop(x, y)) tableCellAtScreen(x, y) else null
-        if (cell != null) { tapCell(cell.first, cell.second); return }
-        tapBesideTable(x, y)
+        if (cell != null) { tapCell(cell.first, cell.second); return true }
+        return tapBesideTable(x, y)
     }
 
     /** Picks the table at a point, or puts the selected one down. False if there was neither. */
@@ -2926,10 +3106,39 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     }
 
     /** The ink of one region to draw: its strokes as stored, and as they look now. */
-    protected class RegionInk(val key: String, val strokes: List<Stroke>, val shown: List<Stroke>)
+    protected class RegionInk(
+        val key: String, val strokes: List<Stroke>, val shown: List<Stroke>,
+        /** Highlighter and pen ink of [shown], when these lists are kept from frame to frame and never changed ([sortedInk]). */
+        val sorted: Pair<List<Stroke>, List<Stroke>>? = null,
+    )
 
-    private val inkCache = InkCache(renderer)
+    private class SortedInk(val night: Boolean, val blackPaper: Boolean, val blackInks: Map<Int, Int>, val ink: RegionInk)
+    private val sortedInks = HashMap<String, SortedInk>()
+    private val usedSortedInks = HashSet<String>()
+
+    /**
+     * The ink of a very full page without layers, sorted once and not for every frame. It's used
+     * again only while [strokes] holds exactly the same strokes. Null while some of them are hidden
+     * (dragged, lifted), for fuller checks.
+     */
+    protected fun sortedInk(key: String, strokes: List<Stroke>, night: Boolean): RegionInk? {
+        if (strokes.size < InkCache.TILES_FROM || hidden.isNotEmpty() || liftedInk.isNotEmpty()) return null
+        usedSortedInks += key
+        val blackPaper = night && NightMode.blackPaper
+        val blackInks = if (blackPaper) NightMode.blackInks else emptyMap()
+        sortedInks[key]?.let { c ->
+            if (c.night == night && c.blackPaper == blackPaper && c.blackInks == blackInks && InkCache.holds(c.ink.strokes, strokes, 0, strokes.size)) return c.ink
+        }
+        val all = strokes.toList()
+        val shown = if (night) all.map(NightMode::ink) else all
+        return RegionInk(key, all, shown, shown.partition(InkOrder::isHighlighter)).also { sortedInks[key] = SortedInk(night, blackPaper, blackInks.toMap(), it) }
+    }
+
+    private val inkCache = InkCache(renderer, onReady = ::inkReady)
     private var cachedLayeredInk = false
+
+    /** From a helper thread. */
+    private fun inkReady(): Unit = contentLayer.postInvalidateOnAnimation()
 
     private class LayeredRegionMemo(
         val source: List<Stroke>, val size: Int, val hiddenVersion: Long,
@@ -3029,15 +3238,25 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             return
         }
         val lineMarks = line != null && InkOrder.isHighlighter(line)
-        val (marks, pen) = regions.map { r -> r.key to r.shown.partition(InkOrder::isHighlighter) }
+        val kept = regions.all { it.sorted != null }
+        val (marks, pen) = regions.map { r -> r.key to (r.sorted ?: r.shown.partition(InkOrder::isHighlighter)) }
             .let { parts -> parts.map { it.first to it.second.first } to parts.map { it.first to it.second.second } }
         val total = regions.sumOf { it.shown.size }
         if (lineMarks || marks.any { it.second.isNotEmpty() }) InkOrder.highlights(canvas, dark) {
-            for ((key, strokes) in marks) inkCache.draw(canvas, "h|$key", strokes, scale, toScreen, total)
+            for ((key, strokes) in marks) inkCache.draw(canvas, "h|$key", strokes, scale, toScreen, total, immutableInput = kept)
             if (lineMarks) renderer.draw(canvas, lineShown!!, toScreen)
         }
-        for ((key, strokes) in pen) inkCache.draw(canvas, key, strokes, scale, toScreen, total)
+        for ((key, strokes) in pen) inkCache.draw(canvas, key, strokes, scale, toScreen, total, immutableInput = kept)
         if (line != null && !lineMarks) renderer.draw(canvas, lineShown!!, toScreen)
+    }
+
+    /** [region] isn't on screen but near: prepares its ink, so scrolling there doesn't stutter. [view] = what's on screen, in its own points. */
+    protected fun prepareFinished(key: String, strokes: Int, view: RectF, region: () -> RegionInk) {
+        if (playId != null || !InkCache.supported) return
+        inkCache.prepare(key, strokes, view) {
+            if (layerPolicy.notesOnly) region().let { it.sorted ?: it.shown.partition(InkOrder::isHighlighter) }
+            else orderedBands(key, listOf(region())).let { it.marks.looks to it.pen.looks }
+        }
     }
 
     /**
@@ -3566,6 +3785,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         mode = if (gutter) Mode.GUTTER_PAN else Mode.PAN
         gutterPagePull = gutter && canGutterPull()
         gutterTap = gutter
+        panDx = 0f
+        panDy = 0f
         gutterDownX = lastX
         gutterDownY = lastY
         if (gutter) pullArmed = atBottomEnd()
@@ -3577,8 +3798,9 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         val index = event.findPointerIndex(activePointerId)
         if (index < 0) return
         velocityTracker?.addMovement(event)
-        offsetX += event.getX(index) - lastX
+        val dx = event.getX(index) - lastX
         val dy = event.getY(index) - lastY
+        if (!columnHolds(dx, dy)) offsetX += dx
         if (gutterTap && hypot(event.getX(index) - gutterDownX, event.getY(index) - gutterDownY) > ViewConfiguration.get(context).scaledTouchSlop) gutterTap = false
         val allowPull = GutterScroll.allowsPagePull(mode == Mode.GUTTER_PAN, gutterPagePull)
         offsetY += if (allowPull) consumePull(dy) else dy
@@ -3739,7 +3961,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                         // A quick flick at the end is just scrolling; only a pull that is let go counts.
                         endPull(release = vy > -FLICK_VELOCITY_DP * density)
                     } else if (event.findPointerIndex(activePointerId) >= 0) {
-                        fling(it.getXVelocity(activePointerId), vy)
+                        fling(if (columnScale == scale) 0f else it.getXVelocity(activePointerId), vy)
                     }
                 } ?: endPull(release = true)
             }
@@ -7100,7 +7322,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                 if (mode == Mode.PAN && quick && tool == Tool.TABLE && !viewOnly &&
                     hypot(event.x - fingerDownX, event.y - fingerDownY) <= ViewConfiguration.get(context).scaledTouchSlop
                 ) {
-                    tableFingerTap(event.x, event.y)
+                    if (!tableFingerTap(event.x, event.y)) plainTap(event)
                 } else if (mode == Mode.PAN && quick && hypot(event.x - fingerDownX, event.y - fingerDownY) <= ViewConfiguration.get(context).scaledTouchSlop) {
                     // A still finger tap on a to-do tick toggles it.
                     taskMarkAt(event.x, event.y)?.let { (key, mark) -> if (!isHeld(mark)) onTaskMarkTap(key, mark) else onLayerEditBlocked(); return }
@@ -7127,8 +7349,10 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
                     // A shape: its dots and bar. A tap elsewhere puts it down.
                     if (!viewOnly && !panMoved && panTapEdits) {
                         val shape = if (notesHidden) null else shapeAt(toDocX(event.x), toDocY(event.y))
-                        if (shape != null) editShape(shape.first, shape.second.id) else endShapeEdit()
+                        if (shape != null) { editShape(shape.first, shape.second.id); return }
+                        if (shapeEdit != null) { endShapeEdit(); return }
                     }
+                    if (!hadTextSelection) plainTap(event)
                 }
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
@@ -7522,7 +7746,7 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
     }
 
     /** Highlights search matches; with [scroll], brings match [current] to the middle if it's off screen. */
-    fun setSearchHighlights(boxes: List<Pair<String, RectF>>, current: Int, scroll: Boolean) {
+    fun setSearchHighlights(boxes: List<Pair<String, RectF>>, current: Int, scroll: Boolean, wayBack: Boolean = false) {
         searchBoxes = boxes
         searchCurrent = current
         if (scroll) post {
@@ -7531,7 +7755,8 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
             val free = RectF(chrome.left, chrome.top + 80 * density, width - chrome.right, height * 0.55f)
             if (!free.contains(onScreen)) {
                 // A little above the middle, clear of the keyboard.
-                centerOn(r.centerX(), r.centerY() + height * 0.12f / scale)
+                fun show() = centerOn(r.centerX(), r.centerY() + height * 0.12f / scale)
+                if (wayBack) jumping { show() } else show()
             }
         }
         redraw()
@@ -8988,6 +9213,14 @@ abstract class InkSurfaceView(context: Context) : FrameLayout(context), InProgre
         const val TEXT_HANDLE_TOUCH_DP = 28f
         const val PALM_DP = 40f
         const val PEN_NEARBY_MS = 1200L
+        /** The two taps of a double tap are at most this far apart. */
+        const val DOUBLE_TAP_NEAR_DP = 60
+        /** How long zooming to a page or its content takes. */
+        const val GLIDE_MS = 240L
+        /** Closer than this to the whole page counts as there. */
+        const val NEAR_ENOUGH_DP = 32
+        /** A sideways drag this long lets go of a page fitted to the width. */
+        const val COLUMN_FREE_DP = 48
         /** The pen was over the page this recently: it still is. */
         const val PEN_HOVER_MS = 200L
         /** Broader touches than this aren't a tapping fingertip (about 11 mm). */
